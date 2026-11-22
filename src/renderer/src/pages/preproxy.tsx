@@ -39,7 +39,7 @@ const PreProxy: React.FC = () => {
   const { appConfig, patchAppConfig } = useAppConfig()
   const initialized = useRef(false)
   const [source, setSource] = useState(stringifyNode(DEFAULT_NODE))
-  const [changed, setChanged] = useState(false)
+  const [savedSource, setSavedSource] = useState(source)
   const [saving, setSaving] = useState(false)
   const [changingDirect, setChangingDirect] = useState(false)
   const preProxy = appConfig?.preProxy ?? { enable: false, node: DEFAULT_NODE }
@@ -47,18 +47,21 @@ const PreProxy: React.FC = () => {
   useEffect(() => {
     if (!appConfig || initialized.current) return
     initialized.current = true
-    setSource(stringifyNode(preProxy.node ?? DEFAULT_NODE))
-  }, [appConfig, preProxy.node])
+    const saved = stringifyNode(preProxy.node ?? DEFAULT_NODE)
+    setSource((draft) => (draft === savedSource ? saved : draft))
+    setSavedSource(saved)
+  }, [appConfig, preProxy.node, savedSource])
 
   const saveNode = async (): Promise<void> => {
     setSaving(true)
     try {
       const node = parseNode(source)
-      const nextConfig = await patchAppConfig({ preProxy: { ...preProxy, node } })
-      if (!nextConfig) return
-      setSource(stringifyNode(node))
-      setChanged(false)
+      const config = await patchAppConfig({ preProxy: { ...preProxy, node } })
+      if (!config) return
       if (preProxy.enable) await restartCore()
+      const saved = stringifyNode(config.preProxy?.node ?? node)
+      setSavedSource(saved)
+      setSource((draft) => (draft === source ? saved : draft))
       notify('前置代理配置已保存', { variant: 'success' })
     } catch (error) {
       notify(error, { variant: 'danger' })
@@ -72,7 +75,7 @@ const PreProxy: React.FC = () => {
       title="前置代理设置"
       contentClassName="no-scrollbar overflow-hidden"
       header={
-        changed && (
+        source !== savedSource && (
           <Button
             size="sm"
             className="app-nodrag"
@@ -97,11 +100,8 @@ const PreProxy: React.FC = () => {
               onChange={async (proxyDirect) => {
                 setChangingDirect(true)
                 try {
-                  const nextConfig = await patchAppConfig({
-                    preProxy: { ...preProxy, proxyDirect }
-                  })
-                  if (!nextConfig) return
-                  if (preProxy.enable) await restartCore()
+                  const config = await patchAppConfig({ preProxy: { ...preProxy, proxyDirect } })
+                  if (config && preProxy.enable) await restartCore()
                 } finally {
                   setChangingDirect(false)
                 }
@@ -131,7 +131,6 @@ const PreProxy: React.FC = () => {
                 const template = PRE_PROXY_TEMPLATES.find((item) => item.key === key)
                 if (!template) return
                 setSource(stringifyNode(template.node))
-                setChanged(true)
               }}
             >
               <Select.Trigger>
@@ -155,14 +154,7 @@ const PreProxy: React.FC = () => {
           <h3 className="select-text text-md font-semibold mb-2">节点配置</h3>
           <p className="select-text text-sm text-default-500 mb-3">作为代理链起点的节点</p>
           <div className="min-h-0 flex-1 overflow-hidden rounded-medium">
-            <BaseEditor
-              language="yaml"
-              value={source}
-              onChange={(value) => {
-                setSource(value)
-                setChanged(true)
-              }}
-            />
+            <BaseEditor language="yaml" value={source} onChange={setSource} />
           </div>
         </SettingCard>
       </div>

@@ -6,6 +6,7 @@ import { defaultConfig } from '../utils/template'
 import { readFileSync, existsSync } from 'fs'
 import { systemCoreDefaultPath, systemCoreOnlyBuild } from '../../shared/build-flags'
 import { notifyConfigOperation } from '../resolve/webhook'
+import { mergeProxySettings } from './proxy-settings'
 
 let appConfig: AppConfig
 let writePromise: Promise<void> = Promise.resolve()
@@ -68,9 +69,6 @@ async function safeWriteConfig(content: string): Promise<void> {
     await writeFile(tmpPath, content, 'utf-8')
     if (existsSync(configPath)) {
       await copyFile(configPath, backupPath)
-      if (process.platform === 'win32') {
-        await unlink(configPath)
-      }
     }
     if (existsSync(tmpPath)) {
       await rename(tmpPath, configPath)
@@ -107,18 +105,38 @@ export async function getAppConfig(force = false): Promise<AppConfig> {
   return appConfig
 }
 
-export async function patchAppConfig(patch: Partial<AppConfig>): Promise<AppConfig> {
-  const previousPromise = writePromise
-  const currentPromise = (async () => {
-    await previousPromise
-    const nextConfig = applyBuildConfig(deepMerge(structuredClone(appConfig), patch))
+export function patchAppConfig(patch: Partial<AppConfig>): Promise<AppConfig> {
+  const { preProxy, postProxy, ...rest } = patch
+  return updateAppConfig(
+    (config) => withProxySettings(deepMerge(config, rest), { preProxy, postProxy }),
+    patch
+  )
+}
+
+export function withProxySettings(config: AppConfig, patch: ProxySettingsPatch): AppConfig {
+  return mergeProxySettings(config, patch, {
+    preProxy: defaultConfig.preProxy!,
+    postProxy: defaultConfig.postProxy!
+  })
+}
+
+async function updateAppConfig(
+  update: (config: AppConfig) => AppConfig,
+  patch: Partial<AppConfig>
+): Promise<AppConfig> {
+  const task = writePromise.then(async () => {
+    const nextConfig = applyBuildConfig(update(structuredClone(await getAppConfig())))
     await safeWriteConfig(stringifyYaml(nextConfig))
     appConfig = nextConfig
-  })()
-  writePromise = currentPromise.catch(() => {})
-  await currentPromise
+    return nextConfig
+  })
+  writePromise = task.then(
+    () => {},
+    () => {}
+  )
+  const nextConfig = await task
   notifyConfigOperation('patchAppConfig', patch)
-  return appConfig
+  return nextConfig
 }
 
 export function getAppConfigSync(): AppConfig {

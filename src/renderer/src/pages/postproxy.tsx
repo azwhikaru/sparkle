@@ -39,25 +39,28 @@ const PostProxy: React.FC = () => {
   const { appConfig, patchAppConfig } = useAppConfig()
   const initialized = useRef(false)
   const [source, setSource] = useState(stringifyNode(DEFAULT_NODE))
-  const [changed, setChanged] = useState(false)
+  const [savedSource, setSavedSource] = useState(source)
   const [saving, setSaving] = useState(false)
   const postProxy = appConfig?.postProxy ?? { enable: false, node: DEFAULT_NODE }
 
   useEffect(() => {
     if (!appConfig || initialized.current) return
     initialized.current = true
-    setSource(stringifyNode(postProxy.node ?? DEFAULT_NODE))
-  }, [appConfig, postProxy.node])
+    const saved = stringifyNode(postProxy.node ?? DEFAULT_NODE)
+    setSource((draft) => (draft === savedSource ? saved : draft))
+    setSavedSource(saved)
+  }, [appConfig, postProxy.node, savedSource])
 
   const saveNode = async (): Promise<void> => {
     setSaving(true)
     try {
       const node = parseNode(source)
-      const nextConfig = await patchAppConfig({ postProxy: { ...postProxy, node } })
-      if (!nextConfig) return
-      setSource(stringifyNode(node))
-      setChanged(false)
+      const config = await patchAppConfig({ postProxy: { ...postProxy, node } })
+      if (!config) return
       if (postProxy.enable) await restartCore()
+      const saved = stringifyNode(config.postProxy?.node ?? node)
+      setSavedSource(saved)
+      setSource((draft) => (draft === source ? saved : draft))
       notify('后置代理配置已保存', { variant: 'success' })
     } catch (error) {
       notify(error, { variant: 'danger' })
@@ -71,7 +74,7 @@ const PostProxy: React.FC = () => {
       title="后置代理设置"
       contentClassName="no-scrollbar overflow-hidden"
       header={
-        changed && (
+        source !== savedSource && (
           <Button
             size="sm"
             className="app-nodrag"
@@ -99,7 +102,6 @@ const PostProxy: React.FC = () => {
                 const template = PRE_PROXY_TEMPLATES.find((item) => item.key === key)
                 if (!template) return
                 setSource(stringifyNode(template.node))
-                setChanged(true)
               }}
             >
               <Select.Trigger>
@@ -123,14 +125,7 @@ const PostProxy: React.FC = () => {
           <h3 className="select-text text-md font-semibold mb-2">节点配置</h3>
           <p className="select-text text-sm text-default-500 mb-3">作为代理链终点的节点</p>
           <div className="min-h-0 flex-1 overflow-hidden rounded-medium">
-            <BaseEditor
-              language="yaml"
-              value={source}
-              onChange={(value) => {
-                setSource(value)
-                setChanged(true)
-              }}
-            />
+            <BaseEditor language="yaml" value={source} onChange={setSource} />
           </div>
         </SettingCard>
       </div>

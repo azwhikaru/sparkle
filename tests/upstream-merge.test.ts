@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { applyPreProxy, restorePersistedPreProxyRules } from '../src/main/core/preProxy'
 import { applyPostProxy, restorePersistedPostProxyRules } from '../src/main/core/postProxy'
+import { mergeProxySettings } from '../src/main/config/proxy-settings'
 import { parseYaml, stringifyYaml } from '../src/main/utils/yaml'
 import { normalizeThemeCss } from '../src/main/utils/theme-css'
 import {
@@ -15,6 +16,47 @@ import {
 } from '../src/renderer/src/utils/delay-test'
 
 const node = { type: 'socks5', server: '127.0.0.1', port: 1080, udp: true }
+
+test('saving a SOCKS node replaces the VLESS document and keeps its toggle settings', () => {
+  const prior = {
+    preProxy: {
+      enable: true,
+      proxyDirect: true,
+      node: {
+        type: 'vless',
+        server: 'localhost',
+        port: 443,
+        uuid: 'placeholder',
+        tls: true,
+        'reality-opts': { 'short-id': '1234' },
+        'ws-opts': { path: '/relay' }
+      }
+    },
+    postProxy: { enable: false, node: { ...node } }
+  } as AppConfig
+  const defaults = { preProxy: { enable: false, node }, postProxy: { enable: false, node } }
+  const switched = mergeProxySettings(prior, { preProxy: { node } }, defaults)
+  assert.deepEqual(switched.preProxy, { enable: true, proxyDirect: true, node })
+  assert.deepEqual(switched.postProxy, prior.postProxy)
+
+  const socksWithoutOptionalFields = { type: 'socks5', server: 'localhost', port: 1080 }
+  const edited = mergeProxySettings(
+    switched,
+    { preProxy: { node: socksWithoutOptionalFields } },
+    defaults
+  )
+  const reloaded = parseYaml<AppConfig>(stringifyYaml(edited))
+  assert.deepEqual(reloaded.preProxy?.node, socksWithoutOptionalFields)
+  assert.deepEqual(
+    mergeProxySettings(reloaded, { preProxy: { enable: false } }, defaults).preProxy,
+    {
+      enable: false,
+      proxyDirect: true,
+      node: socksWithoutOptionalFields
+    }
+  )
+})
+
 const createProfile = () =>
   ({
     mode: 'rule',

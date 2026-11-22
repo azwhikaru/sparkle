@@ -38,6 +38,11 @@ interface IPostProxyConfig {
   node: Record<string, unknown>
 }
 
+interface ProxySettingsPatch {
+  preProxy?: Partial<IPreProxyConfig>
+  postProxy?: Partial<IPostProxyConfig>
+}
+
 interface IHost {
   domain: string
   value: string | string[]

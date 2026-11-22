@@ -1,31 +1,34 @@
 import { execFile } from 'child_process'
 import path from 'path'
 import { promisify } from 'util'
-import { getAppConfig, getProfileConfig } from '../config'
-import { mihomoCorePath, mihomoTestDir, mihomoWorkConfigPath } from '../utils/dirs'
+import { randomUUID } from 'node:crypto'
+import { rm, writeFile } from 'node:fs/promises'
+import { mihomoCorePath } from '../utils/dirs'
+import { prepareProfileDirectory, type PreparedProfile } from './factory'
+import { createCoreEnvironment } from './startup-chain'
 
-export async function checkProfile(): Promise<void> {
-  const [appConfig, profileConfig] = await Promise.all([getAppConfig(), getProfileConfig()])
-  const { core = 'mihomo', diffWorkDir = false, safePaths = [] } = appConfig
-  const { current } = profileConfig
-  const corePath = mihomoCorePath(core)
-  const execFilePromise = promisify(execFile)
-  const env = {
-    ...process.env,
-    SAFE_PATHS: safePaths.join(path.delimiter)
-  }
+const execFileAsync = promisify(execFile)
+
+export async function checkProfile(
+  candidate: PreparedProfile,
+  corePath = mihomoCorePath(candidate.appConfig.core)
+): Promise<void> {
+  const appConfig = candidate.appConfig
+  const env = createCoreEnvironment({
+    disableLoopbackDetector: appConfig.disableLoopbackDetector ?? false,
+    disableEmbedCA: appConfig.disableEmbedCA ?? false,
+    disableSystemCA: appConfig.disableSystemCA ?? false,
+    disableNftables: appConfig.disableNftables ?? false,
+    safePaths: appConfig.safePaths ?? []
+  })
+  await prepareProfileDirectory(candidate)
+  const filename = path.join(candidate.workDir, `.config-${randomUUID()}.yaml`)
   try {
-    await execFilePromise(
-      corePath,
-      [
-        '-t',
-        '-f',
-        diffWorkDir ? mihomoWorkConfigPath(current) : mihomoWorkConfigPath('work'),
-        '-d',
-        mihomoTestDir()
-      ],
-      { env }
-    )
+    await writeFile(filename, candidate.yaml, { mode: 0o600 })
+    await execFileAsync(corePath, ['-t', '-f', filename, '-d', candidate.workDir], {
+      env,
+      timeout: 30_000
+    })
   } catch (error) {
     if (!(error instanceof Error)) {
       throw error
@@ -44,5 +47,7 @@ export async function checkProfile(): Promise<void> {
       .map((line) => line.split('level=error', 2)[1]?.trim() || line.trim())
     const message = errorLines.join('\n') || output.trim() || error.message
     throw new Error(`Profile Check Failed:\n${message}`)
+  } finally {
+    await rm(filename, { force: true }).catch(() => {})
   }
 }

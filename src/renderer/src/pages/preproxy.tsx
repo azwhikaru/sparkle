@@ -5,7 +5,7 @@ import SettingCard from '@renderer/components/base/base-setting-card'
 import SettingItem from '@renderer/components/base/base-setting-item'
 import { PRE_PROXY_TEMPLATES } from '@renderer/components/preproxy/pre-proxy-templates'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
-import { restartCore } from '@renderer/utils/ipc'
+import { updateProxySettings } from '@renderer/utils/ipc'
 import { notify } from '@renderer/utils/notification'
 import { dump, load } from 'js-yaml'
 import React, { useEffect, useRef, useState } from 'react'
@@ -36,7 +36,7 @@ function parseNode(source: string): Record<string, unknown> {
 }
 
 const PreProxy: React.FC = () => {
-  const { appConfig, patchAppConfig } = useAppConfig()
+  const { appConfig } = useAppConfig()
   const initialized = useRef(false)
   const [source, setSource] = useState(stringifyNode(DEFAULT_NODE))
   const [savedSource, setSavedSource] = useState(source)
@@ -56,9 +56,7 @@ const PreProxy: React.FC = () => {
     setSaving(true)
     try {
       const node = parseNode(source)
-      const config = await patchAppConfig({ preProxy: { ...preProxy, node } })
-      if (!config) return
-      if (preProxy.enable) await restartCore()
+      const config = await updateProxySettings({ preProxy: { node } })
       const saved = stringifyNode(config.preProxy?.node ?? node)
       setSavedSource(saved)
       setSource((draft) => (draft === source ? saved : draft))
@@ -100,8 +98,9 @@ const PreProxy: React.FC = () => {
               onChange={async (proxyDirect) => {
                 setChangingDirect(true)
                 try {
-                  const config = await patchAppConfig({ preProxy: { ...preProxy, proxyDirect } })
-                  if (config && preProxy.enable) await restartCore()
+                  await updateProxySettings({ preProxy: { proxyDirect } })
+                } catch (error) {
+                  notify(error, { variant: 'danger' })
                 } finally {
                   setChangingDirect(false)
                 }

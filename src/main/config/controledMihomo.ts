@@ -1,7 +1,6 @@
 import { controledMihomoConfigPath } from '../utils/dirs'
-import { readFile, writeFile } from 'fs/promises'
+import { readFile, rename, rm, writeFile } from 'fs/promises'
 import { parseYaml, stringifyYaml } from '../utils/yaml'
-import { generateProfile } from '../core/factory'
 import { getAppConfig } from './app'
 import { defaultControledMihomoConfig } from '../utils/template'
 import { deepMerge } from '../utils/merge'
@@ -35,39 +34,45 @@ export function patchControledMihomoConfig(patch: Partial<MihomoConfig>): Promis
 }
 
 async function patchControledMihomoConfigInternal(patch: Partial<MihomoConfig>): Promise<void> {
-  await getControledMihomoConfig()
+  const config = structuredClone(await getControledMihomoConfig())
   const { controlDns = true, controlSniff = true } = await getAppConfig()
   if (!controlDns) {
-    delete controledMihomoConfig.dns
-    delete controledMihomoConfig.hosts
+    delete config.dns
+    delete config.hosts
   } else {
     // 从不接管状态恢复
-    if (controledMihomoConfig.dns?.ipv6 === undefined) {
-      controledMihomoConfig.dns = defaultControledMihomoConfig.dns
+    if (config.dns?.ipv6 === undefined) {
+      config.dns = structuredClone(defaultControledMihomoConfig.dns)
     }
   }
   if (!controlSniff) {
-    delete controledMihomoConfig.sniffer
+    delete config.sniffer
   } else {
     // 从不接管状态恢复
-    if (!controledMihomoConfig.sniffer) {
-      controledMihomoConfig.sniffer = defaultControledMihomoConfig.sniffer
+    if (!config.sniffer) {
+      config.sniffer = structuredClone(defaultControledMihomoConfig.sniffer)
     }
   }
   if (patch.dns?.['nameserver-policy']) {
-    controledMihomoConfig.dns = controledMihomoConfig.dns || {}
-    controledMihomoConfig.dns['nameserver-policy'] = patch.dns['nameserver-policy']
+    config.dns = config.dns || {}
+    config.dns['nameserver-policy'] = patch.dns['nameserver-policy']
   }
   if (patch.dns?.['proxy-server-nameserver-policy']) {
-    controledMihomoConfig.dns = controledMihomoConfig.dns || {}
-    controledMihomoConfig.dns['proxy-server-nameserver-policy'] =
-      patch.dns['proxy-server-nameserver-policy']
+    config.dns = config.dns || {}
+    config.dns['proxy-server-nameserver-policy'] = patch.dns['proxy-server-nameserver-policy']
   }
   if (patch.dns?.['use-hosts']) {
-    controledMihomoConfig.hosts = patch.hosts
+    config.hosts = patch.hosts
   }
-  controledMihomoConfig = deepMerge(controledMihomoConfig, patch)
-  await generateProfile()
-  await writeFile(controledMihomoConfigPath(), stringifyYaml(controledMihomoConfig), 'utf-8')
+  const next = deepMerge(config, patch)
+  const target = controledMihomoConfigPath()
+  const temporary = `${target}.tmp`
+  try {
+    await writeFile(temporary, stringifyYaml(next), { encoding: 'utf-8', mode: 0o600 })
+    await rename(temporary, target)
+  } finally {
+    await rm(temporary, { force: true }).catch(() => {})
+  }
+  controledMihomoConfig = next
   notifyConfigOperation('patchControledMihomoConfig', patch)
 }

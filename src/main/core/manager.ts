@@ -2,11 +2,21 @@ import { ChildProcess, spawn } from 'child_process'
 import { createInterface } from 'readline'
 import { dataDir, coreLogPath, mihomoCorePath } from '../utils/dirs'
 import { systemCoreOnlyBuild } from '../../shared/build-flags'
-import { generateProfile, getRuntimeConfig } from './factory'
+import {
+  activateProfile,
+  getActiveProfile,
+  prepareProfile,
+  prepareProfileDirectory,
+  withProfileMode,
+  writePreparedProfile,
+  type PreparedProfile
+} from './factory'
+import { persistProxySettings, withProxySettings } from '../config/app'
+import { setProfileRules } from '../config/profileRules'
+import { equalRules } from './profile-rule-edits'
 import {
   getAppConfig,
   getControledMihomoConfig,
-  getProfileConfig,
   patchAppConfig,
   patchControledMihomoConfig
 } from '../config'
@@ -17,13 +27,17 @@ import {
   startMihomoLogs,
   startMihomoMemory,
   patchMihomoConfig,
-  getAxios
+  getAxios,
+  mihomoChangeProxy,
+  reloadMihomoProfile,
+  MihomoReloadError
 } from './mihomoApi'
 import { readFile, rm, writeFile } from 'fs/promises'
 import { mainWindow } from '..'
 import path from 'path'
 import os from 'os'
 import { existsSync } from 'fs'
+import { isDeepStrictEqual } from 'node:util'
 import { uploadRuntimeConfig } from '../resolve/gistApi'
 import { startMonitor } from '../resolve/trafficMonitor'
 import {
@@ -77,6 +91,8 @@ const directCoreState = {
   logLineBuffer: ''
 }
 let coreOperationQueue = Promise.resolve()
+let gistUpload: Promise<void> | undefined
+let gistUploadPending = false
 
 function enqueueCoreOperation<T>(operation: () => Promise<T>): Promise<T> {
   const task = coreOperationQueue.then(operation)
@@ -243,21 +259,8 @@ async function completeCoreInitialization(
   }
   const tasks: Promise<unknown>[] = [
     delay(100).then(() => {
-      mainWindow?.webContents.send('groupsUpdated')
-      mainWindow?.webContents.send('rulesUpdated')
-    }),
-    (async () => {
-      try {
-        await uploadRuntimeConfig()
-      } catch (error) {
-        await appendAppLog(`[Manager]: upload runtime config failed, ${error}\n`)
-        void showNotification({
-          title: '同步 Gist 配置失败',
-          body: `${error}`,
-          variant: 'danger'
-        })
-      }
-    })()
+      notifyProfileUpdated()
+    })
   ]
 
   if (logLevel) {
@@ -268,9 +271,28 @@ async function completeCoreInitialization(
   setMihomoLogSource('ws')
 }
 
-async function syncControlledMihomoMode(): Promise<void> {
-  const { mode = 'rule' } = await getControledMihomoConfig()
-  await patchMihomoConfig({ mode })
+function notifyProfileUpdated(): void {
+  mainWindow?.webContents.send('groupsUpdated')
+  mainWindow?.webContents.send('rulesUpdated')
+}
+
+function scheduleGistUpload(): void {
+  gistUploadPending = true
+  if (gistUpload) return
+  gistUpload = (async () => {
+    while (gistUploadPending) {
+      gistUploadPending = false
+      try {
+        await uploadRuntimeConfig()
+      } catch (error) {
+        await appendAppLog(`[Manager]: upload runtime config failed, ${error}\n`).catch(() => {})
+        void showNotification({ title: '同步 Gist 配置失败', body: `${error}`, variant: 'danger' })
+      }
+    }
+  })().finally(() => {
+    gistUpload = undefined
+    if (gistUploadPending) scheduleGistUpload()
+  })
 }
 
 async function waitForMihomoReady(isRunning: () => boolean): Promise<void> {
@@ -283,10 +305,8 @@ async function waitForMihomoReady(isRunning: () => boolean): Promise<void> {
     if (!isRunning()) throw new Error('内核在控制接口就绪前已退出')
     try {
       const instance = await getAxios()
-      await instance.get('/proxies', { timeout: 1000 })
+      await instance.get('/configs', { timeout: 1000 })
       if (!isRunning()) throw new Error('内核在控制接口就绪前已退出')
-      await syncControlledMihomoMode()
-      if (!isRunning()) throw new Error('内核在运行模式同步完成前已退出')
       return
     } catch (error) {
       if (!isControllerConnectionError(error)) throw error
@@ -367,7 +387,10 @@ export function startCore(detached = false): Promise<Promise<void>[]> {
   return enqueueCoreOperation(async () => {
     try {
       const promises = await startCoreInternal(detached)
-      if (!detached) await Promise.all(promises)
+      if (!detached) {
+        await Promise.all(promises)
+        scheduleGistUpload()
+      }
       return promises
     } catch (error) {
       await appendAppLog(`[Manager]: Core startup failed, ${error}\n`).catch(() => {})
@@ -377,12 +400,14 @@ export function startCore(detached = false): Promise<Promise<void>[]> {
   })
 }
 
-async function startCoreInternal(detached = false): Promise<Promise<void>[]> {
-  const [appConfig, controlledMihomoConfig, profileConfig] = await Promise.all([
-    getAppConfig(),
-    getControledMihomoConfig(),
-    getProfileConfig()
-  ])
+async function startCoreInternal(
+  detached = false,
+  prepared?: PreparedProfile,
+  validated = false,
+  alreadyStopped = false
+): Promise<Promise<void>[]> {
+  const candidate = prepared ?? (await prepareProfile())
+  const { appConfig, controlledConfig, current } = candidate
   const {
     core = 'mihomo',
     corePermissionMode = 'elevated',
@@ -400,8 +425,7 @@ async function startCoreInternal(detached = false): Promise<Promise<void>[]> {
     disableNftables = false,
     safePaths = []
   } = appConfig
-  const { 'log-level': logLevel, tun } = controlledMihomoConfig
-  const { current } = profileConfig
+  const { 'log-level': logLevel, tun } = controlledConfig
   const useServiceCore = corePermissionMode === 'service' && !detached
 
   let corePath: string
@@ -410,17 +434,22 @@ async function startCoreInternal(detached = false): Promise<Promise<void>[]> {
   } catch (error) {
     if (core === 'system' && !systemCoreOnlyBuild) {
       await patchAppConfig({ core: 'mihomo' })
-      return startCoreInternal(detached)
+      return startCoreInternal(
+        detached,
+        { ...candidate, appConfig: { ...candidate.appConfig, core: 'mihomo' } },
+        false,
+        alreadyStopped
+      )
     }
     throw error
   }
 
-  await generateProfile()
-  if (useServiceCore || detached) {
-    await checkProfile()
+  if (!validated && (useServiceCore || detached)) {
+    await checkProfile(candidate, corePath)
   }
+  await prepareProfileDirectory(candidate)
   let serviceCoreRunning = false
-  if (useServiceCore) {
+  if (useServiceCore && !alreadyStopped) {
     try {
       await getCoreStatus()
       serviceCoreRunning = true
@@ -428,15 +457,16 @@ async function startCoreInternal(detached = false): Promise<Promise<void>[]> {
       if (isServiceUnavailableError(error)) {
         const probe = await waitForServiceCoreConnection(error)
         if (!probe.reachable) {
-          return serviceCoreRuntime.fallbackToElevatedCore(detached, probe.error, startCoreInternal)
+          return fallbackToElevatedCore(probe.error)
         }
         serviceCoreRunning = probe.running
       }
     }
   }
-  if (!serviceCoreRunning) {
+  if (!serviceCoreRunning && !alreadyStopped) {
     await stopCoreInternal()
   }
+  if (!serviceCoreRunning) await writePreparedProfile(candidate)
   setMihomoLogSource('out')
   if (tun?.enable && autoSetDNSMode !== 'none') {
     try {
@@ -503,7 +533,7 @@ async function startCoreInternal(detached = false): Promise<Promise<void>[]> {
       if (isServiceUnavailableError(error)) {
         const probe = await waitForServiceCoreConnection(error)
         if (!probe.reachable) {
-          return serviceCoreRuntime.fallbackToElevatedCore(detached, probe.error, startCoreInternal)
+          return fallbackToElevatedCore(probe.error)
         }
         await serviceCoreRuntime.startEventStream()
         if (!probe.running) {
@@ -517,12 +547,40 @@ async function startCoreInternal(detached = false): Promise<Promise<void>[]> {
       serviceCoreRuntime.endStartup()
     }
     await waitForMihomoReady(() => serviceCoreRuntime.isManaged())
+    if (
+      serviceCoreRunning &&
+      (await readFile(candidate.configPath, 'utf-8').catch(() => '')) !== candidate.yaml
+    ) {
+      try {
+        await reloadMihomoProfile(candidate.yaml)
+      } catch (error) {
+        if (!reloadUnsupported(error)) throw error
+        await stopCoreInternal()
+        return startCoreInternal(detached, candidate, true, true)
+      }
+      await writePreparedProfile(candidate)
+    }
     await serviceCoreRuntime.ensureStreamsStarted()
+    await activateProfile(candidate)
     initialized = true
     return [completeCoreInitialization(logLevel)]
   }
 
-  const providerTracker = createProviderInitializationTracker(await getRuntimeConfig())
+  function fallbackToElevatedCore(error: unknown): Promise<Promise<void>[]> {
+    return serviceCoreRuntime.fallbackToElevatedCore(detached, error, (nextDetached) =>
+      startCoreInternal(
+        nextDetached,
+        {
+          ...candidate,
+          appConfig: { ...candidate.appConfig, corePermissionMode: 'elevated' }
+        },
+        true,
+        alreadyStopped
+      )
+    )
+  }
+
+  const providerTracker = createProviderInitializationTracker(candidate.profile)
   const stdout = createLogWritable('core', 'info')
   const stderr = createLogWritable('core', 'error')
   directCoreState.logLineBuffer = ''
@@ -566,6 +624,7 @@ async function startCoreInternal(detached = false): Promise<Promise<void>[]> {
   }
   if (detached) {
     child.unref()
+    await activateProfile(candidate)
     return new Promise((resolve) => {
       resolve([new Promise(() => {})])
     })
@@ -608,6 +667,7 @@ async function startCoreInternal(detached = false): Promise<Promise<void>[]> {
     await waitForMihomoReady(isCurrentCoreRunning)
     await startMihomoApiStreams()
     if (!isCurrentCoreRunning()) throw startupFailure('内核在启动完成前已退出')
+    await activateProfile(candidate)
     initialized = true
     return [completeCoreInitialization(logLevel, child)]
   }
@@ -628,6 +688,7 @@ async function startCoreInternal(detached = false): Promise<Promise<void>[]> {
           await stopCoreInternal(true)
           const promises = await startCoreInternal()
           await Promise.all(promises)
+          scheduleGistUpload()
         } catch (error) {
           await appendAppLog(`[Manager]: Core update restart failed, ${error}\n`).catch(() => {})
           await stopCoreInternal()
@@ -704,7 +765,10 @@ async function startCoreInternal(detached = false): Promise<Promise<void>[]> {
     return await Promise.race([
       waitForCoreReadyByLog(),
       new Promise<Promise<void>[]>((_resolve, reject) => {
-        startupTimer = setTimeout(() => reject(startupFailure('等待内核启动日志超时：30000ms')), 30000)
+        startupTimer = setTimeout(
+          () => reject(startupFailure('等待内核启动日志超时：30000ms')),
+          30000
+        )
       })
     ])
   } finally {
@@ -853,24 +917,291 @@ export function restartCore(throwOnError = false): Promise<void> {
 }
 
 async function restartCoreInternal(throwOnError: boolean): Promise<void> {
-  let restarting = false
+  const previous = getActiveProfile()
+  let restarted = false
   try {
     clearTailscaleAuthNotifications()
-    if (throwOnError) {
-      await generateProfile()
-      await checkProfile()
-    }
-    restarting = true
-    await stopCoreInternal()
-    const promises = await startCoreInternal()
-    await Promise.all(promises)
+    const candidate = await validateProfile(await prepareProfile())
+    restarted = true
+    await restartWithProfile(candidate)
+    scheduleGistUpload()
   } catch (e) {
     emitWebhook('lifecycle', 'core.failed', { reason: 'restart_failed' }, 'failure')
     await appendAppLog(`[Manager]: Core restart failed, ${e}\n`).catch(() => {})
-    if (restarting) await stopCoreInternal()
+    if (restarted) await restoreProfile(previous)
     if (throwOnError) throw e
     void showNotification({ title: '内核启动出错', body: `${e}`, variant: 'danger' })
   }
+}
+
+async function validateProfile(candidate: PreparedProfile): Promise<PreparedProfile> {
+  const { core } = candidate.appConfig
+  let corePath: string
+  try {
+    corePath = mihomoCorePath(core)
+  } catch (error) {
+    if (core !== 'system' || systemCoreOnlyBuild) throw error
+    await patchAppConfig({ core: 'mihomo' })
+    candidate = { ...candidate, appConfig: { ...candidate.appConfig, core: 'mihomo' } }
+    corePath = mihomoCorePath('mihomo')
+  }
+  await checkProfile(candidate, corePath)
+  return candidate
+}
+
+async function restartWithProfile(candidate: PreparedProfile): Promise<void> {
+  await stopCoreInternal()
+  await Promise.all(await startCoreInternal(false, candidate, true, true))
+}
+
+async function restoreProfile(previous: PreparedProfile | undefined, hot = false): Promise<void> {
+  try {
+    if (!previous) {
+      await stopCoreInternal()
+      return
+    }
+    if (hot) {
+      try {
+        await reloadMihomoProfile(previous.yaml)
+        await writePreparedProfile(previous)
+        await activateProfile(previous)
+        notifyProfileUpdated()
+        return
+      } catch (error) {
+        await appendAppLog(`[Manager]: Configuration restore by reload failed, ${error}\n`).catch(
+          () => {}
+        )
+      }
+    }
+    await restartWithProfile(previous)
+  } catch (error) {
+    await stopCoreInternal().catch(() => {})
+    await appendAppLog(
+      `[Manager]: Failed to restore previous core configuration, ${error}\n`
+    ).catch(() => {})
+    void showNotification({ title: '恢复上次内核配置失败', body: String(error), variant: 'danger' })
+  }
+}
+
+function reloadUnsupported(error: unknown): boolean {
+  return error instanceof MihomoReloadError && (error.status === 404 || error.status === 405)
+}
+
+function isCoreRunning(): boolean {
+  const child = directCoreState.child
+  return (
+    serviceCoreRuntime.isManaged() ||
+    Boolean(child && child.exitCode === null && child.signalCode === null)
+  )
+}
+
+function canReload(previous: PreparedProfile, candidate: PreparedProfile): boolean {
+  const launchSettings: (keyof AppConfig)[] = [
+    'core',
+    'systemCorePath',
+    'corePermissionMode',
+    'serviceRunMode',
+    'safePaths',
+    'disableLoopbackDetector',
+    'disableEmbedCA',
+    'disableSystemCA',
+    'disableNftables'
+  ]
+  const restartFields: (keyof MihomoConfig)[] = [
+    'external-controller',
+    'external-controller-pipe',
+    'external-controller-unix',
+    'external-controller-cors',
+    'secret',
+    'tun'
+  ]
+  return (
+    previous.workDir === candidate.workDir &&
+    launchSettings.every((key) =>
+      isDeepStrictEqual(previous.appConfig[key], candidate.appConfig[key])
+    ) &&
+    restartFields.every((key) => isDeepStrictEqual(previous.profile[key], candidate.profile[key]))
+  )
+}
+
+interface GroupSelectionChange {
+  group: string
+  before: string
+  after: string
+}
+
+async function directSelectionChanges(
+  previous: PreparedProfile,
+  candidate: PreparedProfile
+): Promise<GroupSelectionChange[]> {
+  if (previous.directProxy === candidate.directProxy) return []
+  const previousMember = previous.directProxy ?? 'DIRECT'
+  const candidateMember = candidate.directProxy ?? 'DIRECT'
+  const previousGroups = new Set(
+    (previous.profile['proxy-groups'] ?? [])
+      .filter(
+        (group) =>
+          group.type === 'select' &&
+          Array.isArray(group.proxies) &&
+          group.proxies.includes(previousMember)
+      )
+      .map(({ name }) => name)
+  )
+  const affected = (candidate.profile['proxy-groups'] ?? []).filter(
+    (group) =>
+      group.name !== 'GLOBAL' &&
+      group.type === 'select' &&
+      previousGroups.has(group.name) &&
+      Array.isArray(group.proxies) &&
+      group.proxies.includes(candidateMember)
+  )
+  if (affected.length === 0) return []
+  const { proxies } = await (await getAxios()).get<never, ControllerProxies>('/proxies')
+  return affected.flatMap(({ name }) => {
+    const group = proxies[name]
+    if (!group || !('now' in group) || group.now !== previousMember) return []
+    return [{ group: name, before: previousMember, after: candidateMember }]
+  })
+}
+
+async function applyGroupSelections(
+  changes: GroupSelectionChange[],
+  selection: 'before' | 'after'
+): Promise<void> {
+  const results = await Promise.allSettled(
+    changes.map((change) => mihomoChangeProxy(change.group, change[selection]))
+  )
+  const failure = results.find((result) => result.status === 'rejected')
+  if (failure?.status === 'rejected') throw failure.reason
+}
+
+async function applyPreparedProfile<T>(
+  prepared: PreparedProfile,
+  persist: (candidate: PreparedProfile) => Promise<T>,
+  modeOnly = false
+): Promise<T> {
+  const previous = getActiveProfile()
+  if (
+    previous &&
+    isCoreRunning() &&
+    canReload(previous, prepared) &&
+    previous.yaml === prepared.yaml
+  ) {
+    const result = await persist(prepared)
+    await activateProfile(prepared)
+    return result
+  }
+  const candidate = modeOnly ? prepared : await validateProfile(prepared)
+  const running = isCoreRunning()
+  const hot = Boolean(previous && running && canReload(previous, candidate))
+  const selections = previous && running ? await directSelectionChanges(previous, candidate) : []
+  let changed = false
+  let reloaded = false
+  let selectionAttempted = false
+  try {
+    if (hot) {
+      try {
+        changed = true
+        if (modeOnly) await patchMihomoConfig({ mode: candidate.mode })
+        else await reloadMihomoProfile(candidate.yaml)
+        reloaded = true
+      } catch (error) {
+        if (reloadUnsupported(error)) {
+          await restartWithProfile(candidate)
+        } else {
+          if (error instanceof MihomoReloadError && error.status && error.status < 500)
+            changed = false
+          throw error
+        }
+      }
+      if (reloaded) await writePreparedProfile(candidate)
+    } else {
+      const ready = modeOnly ? await validateProfile(candidate) : candidate
+      changed = true
+      await restartWithProfile(ready)
+    }
+    selectionAttempted = selections.length > 0
+    await applyGroupSelections(selections, 'after')
+    const applied = changed && !reloaded ? (getActiveProfile() ?? candidate) : candidate
+    const result = await persist(applied)
+    await activateProfile(applied)
+    notifyProfileUpdated()
+    if (changed) scheduleGistUpload()
+    return result
+  } catch (error) {
+    if (changed) await restoreProfile(previous, reloaded)
+    if (selectionAttempted) {
+      await applyGroupSelections(selections, 'before').catch((restoreError) =>
+        appendAppLog(`[Manager]: Failed to restore group selections, ${restoreError}\n`).catch(
+          () => {}
+        )
+      )
+    }
+    throw error
+  }
+}
+
+export function updateProxySettings(patch: ProxySettingsPatch): Promise<AppConfig> {
+  return enqueueCoreOperation(async () => {
+    const current = await getAppConfig()
+    const next = withProxySettings(current, patch)
+    const preChanged =
+      (current.preProxy?.enable || next.preProxy?.enable) &&
+      !isDeepStrictEqual(current.preProxy, next.preProxy)
+    const postChanged =
+      (current.postProxy?.enable || next.postProxy?.enable) &&
+      !isDeepStrictEqual(current.postProxy, next.postProxy)
+    const result =
+      preChanged || postChanged
+        ? await applyPreparedProfile(await prepareProfile({ appConfig: next }), () =>
+            persistProxySettings(patch)
+          )
+        : await persistProxySettings(patch)
+    mainWindow?.webContents.send('appConfigUpdated')
+    return result
+  })
+}
+
+export function setOutboundMode(mode: OutboundMode): Promise<void> {
+  return enqueueCoreOperation(async () => {
+    if (mode !== 'rule' && mode !== 'global' && mode !== 'direct') throw new Error('无效的出站模式')
+    const previous = getActiveProfile()
+    const persist = () => patchControledMihomoConfig({ mode })
+    if (!previous || !isCoreRunning() || previous.mode === mode) {
+      await persist()
+    } else {
+      const structural = Boolean(
+        previous.directProxy && (mode === 'direct' || previous.mode === 'direct')
+      )
+      const controlled = await getControledMihomoConfig()
+      const candidate =
+        structural && !isDeepStrictEqual(controlled, previous.controlledConfig)
+          ? await prepareProfile({ mode })
+          : withProfileMode(previous, mode)
+      await applyPreparedProfile(candidate, persist, !structural)
+    }
+    mainWindow?.webContents.send('controledMihomoConfigUpdated')
+    ipcMain.emit('updateTrayMenu')
+  })
+}
+
+export function updateProfileRules(editor: RuleEditorState, rules: string[]): Promise<string[]> {
+  return enqueueCoreOperation(async () => {
+    const active = getActiveProfile()
+    if (!active || active.current !== editor.current || !equalRules(active.rules, editor.rules)) {
+      throw new Error('当前规则已更新，请重新打开规则编辑器')
+    }
+    if (!Array.isArray(rules) || rules.some((rule) => typeof rule !== 'string')) {
+      throw new Error('规则必须是字符串列表')
+    }
+    const candidate = await prepareProfile({
+      ruleEdits: { current: active.current, edits: { base: active.baseRules, rules } }
+    })
+    return applyPreparedProfile(candidate, async (applied) => {
+      await setProfileRules(applied.current, { base: applied.baseRules, rules: applied.rules })
+      return applied.rules
+    })
+  })
 }
 
 export async function keepCoreAlive(): Promise<void> {

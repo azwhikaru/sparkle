@@ -43,6 +43,13 @@ interface ProxySettingsPatch {
   postProxy?: Partial<IPostProxyConfig>
 }
 
+interface RuleEditorState {
+  current: string | undefined
+  rules: string[]
+  generatedProxyNames: string[]
+  ruleOffset: number
+}
+
 interface IHost {
   domain: string
   value: string | string[]

@@ -22,9 +22,7 @@ import { execWithElevation } from '../utils/elevation'
 import { decryptAgeText, encryptAgeText, isAgeEncryptedText } from '../utils/age'
 import { isHttpUrl } from '../utils/url'
 import { parseProfileUpdateInterval } from '../utils/profileInterval'
-import { removeProfileRules, setProfileRules } from './profileRules'
-import { restorePersistedPreProxyRules } from '../core/preProxy'
-import { restorePersistedPostProxyRules } from '../core/postProxy'
+import { removeProfileRules } from './profileRules'
 
 let profileConfig: ProfileConfig // profile.yaml
 let profileChangeQueue = Promise.resolve()
@@ -70,7 +68,6 @@ async function changeCurrentProfileInternal(id: string): Promise<void> {
   } catch (e) {
     config.current = current
     await setProfileConfig(config)
-    await restartCore()
     throw e
   }
 }
@@ -355,14 +352,6 @@ export async function setProfileStr(
   item?: ProfileItem
 ): Promise<void> {
   await writeProfileContent(id, content, item, true)
-}
-
-export async function setCurrentProfileRules(rules: string[]): Promise<void> {
-  const { current } = await getProfileConfig()
-  await setProfileRules(
-    current,
-    restorePersistedPostProxyRules(restorePersistedPreProxyRules(rules))
-  )
 }
 
 async function decryptProfileContent(

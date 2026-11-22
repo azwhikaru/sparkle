@@ -2,9 +2,7 @@ import {
   getControledMihomoConfig,
   getProfileConfig,
   getProfileStr,
-  getProfileItem,
   getOverride,
-  getOverrideItem,
   getOverrideConfig,
   getAppConfig
 } from '../config'
@@ -13,33 +11,59 @@ import { parseYaml, stringifyYaml } from '../utils/yaml'
 import { copyFile, mkdir, readdir, rename, rm, writeFile } from 'fs/promises'
 import { deepMerge } from '../utils/merge'
 import { existsSync } from 'fs'
+import { randomUUID } from 'node:crypto'
 import path from 'path'
 import { applyPreProxy } from './preProxy'
 import { applyPostProxy } from './postProxy'
-import { getProfileRules } from '../config/profileRules'
+import { getProfileRules, setProfileRules } from '../config/profileRules'
+import { applyProfileRuleEdits, equalRules, type ProfileRuleEdits } from './profile-rule-edits'
+import { setProfileMode } from './proxy-routing'
 import { runOverrideScript } from './run-override'
+import { appendAppLog } from '../utils/log'
 
-let runtimeConfigStr: string,
-  rawProfileStr: string,
-  currentProfileStr: string,
-  overrideProfileStr: string,
-  runtimeConfig: MihomoConfig,
-  currentProfileRules: string[] = []
-let generateProfileQueue = Promise.resolve()
-
-export function generateProfile(): Promise<void> {
-  const task = generateProfileQueue.then(generateProfileInternal)
-  generateProfileQueue = task.catch(() => {})
-  return task
+export interface PreparedProfile {
+  appConfig: AppConfig
+  controlledConfig: Partial<MihomoConfig>
+  current: string | undefined
+  configPath: string
+  workDir: string
+  profile: MihomoConfig
+  mode: OutboundMode
+  directProxy: string | undefined
+  generatedProxyNames: string[]
+  baseRules: string[]
+  rules: string[]
+  legacyRules: boolean
+  yaml: string
+  rawYaml: string
+  parsedYaml: string
+  overriddenYaml: string
 }
 
-async function generateProfileInternal(): Promise<void> {
-  const [profileConfig, appConfig, controledMihomoConfig] = await Promise.all([
+interface PrepareProfileOptions {
+  appConfig?: AppConfig
+  mode?: OutboundMode
+  ruleEdits?: { current: string | undefined; edits: ProfileRuleEdits }
+}
+
+let activeProfile: PreparedProfile | undefined
+
+export async function prepareProfile(
+  options: PrepareProfileOptions = {}
+): Promise<PreparedProfile> {
+  const [profileConfig, appConfig, controlledConfig, overrides] = await Promise.all([
     getProfileConfig().then((config) => structuredClone(config)),
-    getAppConfig().then((config) => structuredClone(config)),
-    getControledMihomoConfig().then((config) => structuredClone(config))
+    (options.appConfig ? Promise.resolve(options.appConfig) : getAppConfig()).then((config) =>
+      structuredClone(config)
+    ),
+    getControledMihomoConfig().then((config) => structuredClone(config)),
+    getOverrideConfig().then((config) => structuredClone(config))
   ])
   const { current } = profileConfig
+  if (options.mode) controlledConfig.mode = options.mode
+  if (options.ruleEdits && options.ruleEdits.current !== current) {
+    throw new Error('订阅已切换，请重新打开规则编辑器')
+  }
   const {
     diffWorkDir = false,
     controlDns = true,
@@ -47,18 +71,23 @@ async function generateProfileInternal(): Promise<void> {
     preProxy,
     postProxy
   } = appConfig
-  const nextRawProfileStr = await getProfileStr(current)
-  let currentProfileConfig = parseYaml<MihomoConfig>(nextRawProfileStr)
-  if (typeof currentProfileConfig !== 'object') currentProfileConfig = {} as MihomoConfig
-  rawProfileStr = nextRawProfileStr
-  currentProfileStr = stringifyYaml(currentProfileConfig)
-  const currentProfile = await overrideProfile(current, currentProfileConfig)
-  const profileRules = await getProfileRules(current)
-  if (profileRules) currentProfile.rules = profileRules
-  currentProfileRules = Array.isArray(currentProfile.rules) ? [...currentProfile.rules] : []
-  overrideProfileStr = stringifyYaml(currentProfile)
+  const [rawYaml, savedRules] = await Promise.all([
+    getProfileStr(current),
+    getProfileRules(current)
+  ])
+  const parsed = parseYaml<MihomoConfig>(rawYaml) ?? ({} as MihomoConfig)
+  if (typeof parsed !== 'object' || Array.isArray(parsed))
+    throw new Error('订阅配置必须是 YAML 映射')
+  const parsedYaml = stringifyYaml(parsed)
+  const profileItem = profileConfig.items.find(({ id }) => id === current)
+  const currentProfile = await overrideProfile(parsed, overrides, profileItem?.override)
+  const baseRules = Array.isArray(currentProfile.rules) ? [...currentProfile.rules] : []
+  const edits = options.ruleEdits?.edits ?? savedRules
+  const rules = edits ? applyProfileRuleEdits(baseRules, edits) : baseRules
+  if (edits) currentProfile.rules = rules
+  const overriddenYaml = stringifyYaml(currentProfile)
 
-  const configToMerge = JSON.parse(JSON.stringify(controledMihomoConfig))
+  const configToMerge = structuredClone(controlledConfig)
   if (!controlDns) {
     delete configToMerge.dns
     delete configToMerge.hosts
@@ -67,40 +96,93 @@ async function generateProfileInternal(): Promise<void> {
     delete configToMerge.sniffer
   }
 
-  const profile = deepMerge(JSON.parse(JSON.stringify(currentProfile)), configToMerge)
+  const profile = deepMerge(structuredClone(currentProfile), configToMerge)
 
-  applyPreProxy(profile, preProxy)
-  applyPostProxy(profile, postProxy)
+  const preProxyName = applyPreProxy(profile, preProxy)
+  const postProxyNames = applyPostProxy(profile, postProxy, preProxyName)
+  const generatedProxyNames = preProxyName ? [preProxyName, ...postProxyNames] : postProxyNames
+  const mode = profile.mode ?? 'rule'
+  const directProxy = preProxy?.proxyDirect ? preProxyName : undefined
+  if (directProxy)
+    profile.rules = [...(profile.rules ?? []), `MATCH,${directProxy}`, 'MATCH,REJECT']
+  setProfileMode(profile, mode, directProxy)
 
   if (controlDns && profile.dns) {
     profile.dns['proxy-server-nameserver-policy'] =
       configToMerge.dns?.['proxy-server-nameserver-policy'] ?? {}
   }
 
-  await cleanProfile(profile, controlDns, controlSniff)
+  cleanProfile(profile, controlDns, controlSniff)
 
-  const nextRuntimeConfigStr = stringifyYaml(profile)
-  if (diffWorkDir) {
-    await prepareProfileWorkDir(current)
+  return {
+    appConfig,
+    controlledConfig,
+    current,
+    configPath: mihomoWorkConfigPath(diffWorkDir ? current : 'work'),
+    workDir: diffWorkDir ? mihomoProfileWorkDir(current) : mihomoWorkDir(),
+    profile,
+    mode,
+    directProxy,
+    generatedProxyNames,
+    baseRules,
+    rules,
+    legacyRules: Boolean(savedRules && !savedRules.base && !options.ruleEdits),
+    yaml: stringifyYaml(profile),
+    rawYaml,
+    parsedYaml,
+    overriddenYaml
   }
-  const configPath = diffWorkDir ? mihomoWorkConfigPath(current) : mihomoWorkConfigPath('work')
-  const temporaryPath = `${configPath}.tmp`
-  try {
-    await writeFile(temporaryPath, nextRuntimeConfigStr)
-    await rename(temporaryPath, configPath)
-  } catch (error) {
-    await rm(temporaryPath, { force: true }).catch(() => {})
-    throw error
-  }
-  runtimeConfig = profile
-  runtimeConfigStr = nextRuntimeConfigStr
 }
 
-async function cleanProfile(
-  profile: MihomoConfig,
-  controlDns: boolean,
-  controlSniff: boolean
-): Promise<void> {
+export function withProfileMode(candidate: PreparedProfile, mode: OutboundMode): PreparedProfile {
+  const profile = structuredClone(candidate.profile)
+  setProfileMode(profile, mode, candidate.directProxy, candidate.mode)
+  if (profile.mode === 'rule') delete (profile as Partial<MihomoConfig>).mode
+  return {
+    ...candidate,
+    mode,
+    controlledConfig: { ...candidate.controlledConfig, mode },
+    profile,
+    yaml: stringifyYaml(profile)
+  }
+}
+
+export async function prepareProfileDirectory(candidate: PreparedProfile): Promise<void> {
+  if (candidate.appConfig.diffWorkDir) await prepareProfileWorkDir(candidate.current)
+  else await mkdir(candidate.workDir, { recursive: true })
+}
+
+export async function writePreparedProfile(candidate: PreparedProfile): Promise<void> {
+  const temporaryPath = `${candidate.configPath}.${randomUUID()}.tmp`
+  try {
+    await writeFile(temporaryPath, candidate.yaml, { mode: 0o600 })
+    await rename(temporaryPath, candidate.configPath)
+  } finally {
+    await rm(temporaryPath, { force: true }).catch(() => {})
+  }
+}
+
+export function getActiveProfile(): PreparedProfile | undefined {
+  return activeProfile
+}
+
+export async function activateProfile(candidate: PreparedProfile): Promise<void> {
+  activeProfile = candidate
+  if (!candidate.legacyRules) return
+  try {
+    const stored = await getProfileRules(candidate.current)
+    if (stored && !stored.base && equalRules(stored.rules, candidate.rules)) {
+      await setProfileRules(candidate.current, {
+        base: candidate.baseRules,
+        rules: candidate.rules
+      })
+    }
+  } catch (error) {
+    await appendAppLog(`[Manager]: Failed to migrate rule edits: ${error}\n`).catch(() => {})
+  }
+}
+
+function cleanProfile(profile: MihomoConfig, controlDns: boolean, controlSniff: boolean): void {
   if (!['info', 'debug'].includes(profile['log-level'])) {
     profile['log-level'] = 'info'
   }
@@ -342,27 +424,37 @@ async function prepareProfileWorkDir(current: string | undefined): Promise<void>
 }
 
 async function overrideProfile(
-  current: string | undefined,
-  profile: MihomoConfig
+  profile: MihomoConfig,
+  overrides: OverrideConfig,
+  profileOverrides: string[] = []
 ): Promise<MihomoConfig> {
-  const { items = [] } = (await getOverrideConfig()) || {}
+  const { items = [] } = overrides || {}
   const globalOverride = items.filter((item) => item.global).map((item) => item.id)
-  const { override = [] } = (await getProfileItem(current)) || {}
-  for (const ov of new Set(globalOverride.concat(override))) {
-    const item = await getOverrideItem(ov)
-    const content = await getOverride(ov, item?.ext || 'js')
-    switch (item?.ext) {
-      case 'js':
+  const itemsById = new Map(items.map((item) => [item.id, item]))
+  const selected = [...new Set(globalOverride.concat(profileOverrides))]
+    .map((id) => itemsById.get(id))
+    .filter((item) => item !== undefined)
+  const sources = await Promise.all(
+    selected.map(async (item) => ({
+      item,
+      content: await getOverride(item.id, item.ext)
+    }))
+  )
+  for (const { item, content } of sources) {
+    switch (item.ext) {
+      case 'js': {
         try {
           profile = await runOverrideScript(profile, content, item)
-        } catch {
-          // Keep the current profile when an override fails.
+        } catch (error) {
+          if (activeProfile) throw error
         }
         break
+      }
       case 'yaml': {
-        let patch = parseYaml<Partial<MihomoConfig>>(content)
-        if (typeof patch !== 'object') patch = {}
-        profile = deepMerge(profile, patch, true)
+        const patch = parseYaml<Partial<MihomoConfig>>(content)
+        if (patch && typeof patch === 'object' && !Array.isArray(patch)) {
+          profile = deepMerge(profile, patch, true)
+        }
         break
       }
     }
@@ -371,25 +463,30 @@ async function overrideProfile(
 }
 
 export async function getRuntimeConfigStr(): Promise<string> {
-  return runtimeConfigStr
+  return activeProfile?.yaml ?? ''
 }
 
 export async function getRawProfileStr(): Promise<string> {
-  return rawProfileStr
+  return activeProfile?.rawYaml ?? ''
 }
 
 export async function getCurrentProfileStr(): Promise<string> {
-  return currentProfileStr
+  return activeProfile?.parsedYaml ?? ''
 }
 
 export async function getOverrideProfileStr(): Promise<string> {
-  return overrideProfileStr
+  return activeProfile?.overriddenYaml ?? ''
 }
 
 export async function getRuntimeConfig(): Promise<MihomoConfig> {
-  return runtimeConfig
+  return activeProfile?.profile as MihomoConfig
 }
 
-export async function getCurrentProfileRules(): Promise<string[]> {
-  return [...currentProfileRules]
+export function getRuleEditorState(): RuleEditorState {
+  return {
+    current: activeProfile?.current,
+    rules: activeProfile?.rules ?? [],
+    generatedProxyNames: activeProfile?.generatedProxyNames ?? [],
+    ruleOffset: activeProfile?.directProxy && activeProfile.mode === 'direct' ? 2 : 0
+  }
 }

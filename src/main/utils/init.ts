@@ -38,6 +38,7 @@ import {
   getAppConfig,
   getControledMihomoConfig,
   getProfileConfig,
+  getProfile,
   patchAppConfig,
   patchControledMihomoConfig
 } from '../config'
@@ -49,6 +50,7 @@ import { appendAppLog } from './log'
 import { getProfileRules, setProfileRules } from '../config/profileRules'
 import { restorePersistedPreProxyRules } from '../core/preProxy'
 import { restorePersistedPostProxyRules } from '../core/postProxy'
+import { proxyNames } from '../core/proxy-routing'
 
 async function initDirs(): Promise<void> {
   if (!existsSync(dataDir())) {
@@ -188,24 +190,24 @@ async function migration(): Promise<void> {
   const controlledRules = Array.isArray(mihomoConfig.rules)
     ? mihomoConfig.rules.filter((rule): rule is string => typeof rule === 'string')
     : undefined
-  const persistedRules = profileRules ?? controlledRules
-  if (persistedRules) {
+  if (controlledRules && !profileRules) {
+    const userNames = proxyNames(await getProfile(current))
     let runtimeProxies: MihomoProxy[] = []
     try {
       const runtimePath = mihomoWorkConfigPath(appConfig.diffWorkDir ? current : 'work')
       const runtimeConfig = parseYaml<MihomoConfig>(await readFile(runtimePath, 'utf-8'))
       if (Array.isArray(runtimeConfig?.proxies)) runtimeProxies = runtimeConfig.proxies
+      for (const group of runtimeConfig?.['proxy-groups'] ?? []) userNames.add(group.name)
     } catch {
-      // The previous runtime config is optional; unresolved internal targets fall back to DIRECT.
+      // The previous runtime config may be unavailable after an upgrade.
     }
 
     const normalizedRules = restorePersistedPostProxyRules(
-      restorePersistedPreProxyRules(persistedRules),
-      runtimeProxies
+      restorePersistedPreProxyRules(controlledRules, userNames),
+      runtimeProxies,
+      userNames
     )
-    if (profileRules === undefined || normalizedRules.some((rule, index) => rule !== profileRules[index])) {
-      await setProfileRules(current, normalizedRules)
-    }
+    await setProfileRules(current, { rules: normalizedRules })
   }
 
   if (controlledRules) {

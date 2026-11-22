@@ -1,7 +1,7 @@
 import { Button, Card } from '@heroui/react'
 import BorderSwitch from '@renderer/components/base/border-swtich'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
-import { restartCore } from '@renderer/utils/ipc'
+import { updateProxySettings } from '@renderer/utils/ipc'
 import { notify } from '@renderer/utils/notification'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
@@ -16,7 +16,7 @@ interface Props {
 }
 
 const PostProxyCard: React.FC<Props> = ({ iconOnly = false, expanded = false }) => {
-  const { appConfig, patchAppConfig } = useAppConfig()
+  const { appConfig } = useAppConfig()
   const {
     postProxy = {
       enable: false,
@@ -46,9 +46,7 @@ const PostProxyCard: React.FC<Props> = ({ iconOnly = false, expanded = false }) 
     changingRef.current = true
     setChanging(true)
     try {
-      const nextConfig = await patchAppConfig({ postProxy: { ...postProxy, enable } })
-      if (!nextConfig) return
-      await restartCore()
+      await updateProxySettings({ postProxy: { enable } })
     } catch (error) {
       notify(error, { variant: 'danger' })
     } finally {

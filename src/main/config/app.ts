@@ -106,11 +106,7 @@ export async function getAppConfig(force = false): Promise<AppConfig> {
 }
 
 export function patchAppConfig(patch: Partial<AppConfig>): Promise<AppConfig> {
-  const { preProxy, postProxy, ...rest } = patch
-  return updateAppConfig(
-    (config) => withProxySettings(deepMerge(config, rest), { preProxy, postProxy }),
-    patch
-  )
+  return updateAppConfig((config) => deepMerge(config, patch), patch)
 }
 
 export function withProxySettings(config: AppConfig, patch: ProxySettingsPatch): AppConfig {
@@ -120,9 +116,13 @@ export function withProxySettings(config: AppConfig, patch: ProxySettingsPatch):
   })
 }
 
+export function persistProxySettings(patch: ProxySettingsPatch): Promise<AppConfig> {
+  return updateAppConfig((config) => withProxySettings(config, patch), patch)
+}
+
 async function updateAppConfig(
   update: (config: AppConfig) => AppConfig,
-  patch: Partial<AppConfig>
+  patch: Partial<AppConfig> | ProxySettingsPatch
 ): Promise<AppConfig> {
   const task = writePromise.then(async () => {
     const nextConfig = applyBuildConfig(update(structuredClone(await getAppConfig())))

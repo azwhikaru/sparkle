@@ -136,6 +136,14 @@ export async function patchMihomoConfig(patch: Partial<MihomoConfig>): Promise<v
   return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('patchMihomoConfig', patch))
 }
 
+export async function setOutboundMode(mode: OutboundMode): Promise<void> {
+  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('setOutboundMode', mode))
+}
+
+export async function updateProxySettings(patch: ProxySettingsPatch): Promise<AppConfig> {
+  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('updateProxySettings', patch))
+}
+
 export async function restartMihomoLogs(): Promise<void> {
   return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('restartMihomoLogs'))
 }
@@ -244,8 +252,13 @@ export async function setProfileStr(id: string, str: string): Promise<void> {
   return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('setProfileStr', id, str))
 }
 
-export async function setCurrentProfileRules(rules: string[]): Promise<void> {
-  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('setCurrentProfileRules', rules))
+export async function setCurrentProfileRules(
+  editor: RuleEditorState,
+  rules: string[]
+): Promise<string[]> {
+  return ipcErrorWrapper(
+    await window.electron.ipcRenderer.invoke('setCurrentProfileRules', rules, editor)
+  )
 }
 
 export async function getOverrideConfig(force = false): Promise<OverrideConfig> {
@@ -411,8 +424,8 @@ export async function getRuntimeConfig(): Promise<MihomoConfig> {
   return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('getRuntimeConfig'))
 }
 
-export async function getCurrentProfileRules(): Promise<string[]> {
-  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('getCurrentProfileRules'))
+export async function getRuleEditorState(): Promise<RuleEditorState> {
+  return ipcErrorWrapper(await window.electron.ipcRenderer.invoke('getRuleEditorState'))
 }
 
 export async function checkUpdate(): Promise<AppVersion | undefined> {

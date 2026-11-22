@@ -3,6 +3,8 @@ import { getAppConfig, getControledMihomoConfig } from '../config'
 import { getRuntimeConfigStr } from '../core/factory'
 import { encryptAgeText } from '../utils/age'
 
+const gistClient = axios.create({ timeout: 15_000 })
+
 interface GistInfo {
   id: string
   description: string
@@ -39,7 +41,7 @@ async function getGistUploadContent(): Promise<{
 
 async function listGists(token: string): Promise<GistInfo[]> {
   const { 'mixed-port': port = 7890 } = await getControledMihomoConfig()
-  const res = await axios.get('https://api.github.com/gists', {
+  const res = await gistClient.get('https://api.github.com/gists', {
     headers: {
       Accept: 'application/vnd.github+json',
       Authorization: `Bearer ${token}`,
@@ -59,7 +61,7 @@ async function listGists(token: string): Promise<GistInfo[]> {
 
 async function createGist(token: string, fileName: string, content: string): Promise<void> {
   const { 'mixed-port': port = 7890 } = await getControledMihomoConfig()
-  return await axios.post(
+  return await gistClient.post(
     'https://api.github.com/gists',
     {
       description: GIST_DESCRIPTION,
@@ -91,7 +93,7 @@ async function updateGist(
   encrypted: boolean
 ): Promise<void> {
   const { 'mixed-port': port = 7890 } = await getControledMihomoConfig()
-  return await axios.patch(
+  return await gistClient.patch(
     `https://api.github.com/gists/${id}`,
     {
       description: GIST_DESCRIPTION,

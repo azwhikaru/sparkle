@@ -7,8 +7,7 @@ import {
   patchControledMihomoConfig
 } from '../config'
 import { triggerSysProxy } from '../sys/sysproxy'
-import { patchMihomoConfig } from '../core/mihomoApi'
-import { quitWithoutCore, restartCore } from '../core/manager'
+import { quitWithoutCore, restartCore, setOutboundMode } from '../core/manager'
 import { floatingWindow, triggerFloatingWindow } from './floatingWindow'
 import { showNotification } from '../utils/notification'
 import { runWebhookOperation } from './webhook'
@@ -87,35 +86,26 @@ export async function registerShortcut(
     }
     case 'ruleModeShortcut': {
       return register(async () => {
-        await patchControledMihomoConfig({ mode: 'rule' })
-        await patchMihomoConfig({ mode: 'rule' })
+        await setOutboundMode('rule')
         void showNotification({
           title: '已切换至规则模式'
         })
-        mainWindow?.webContents.send('controledMihomoConfigUpdated')
-        ipcMain.emit('updateTrayMenu')
       })
     }
     case 'globalModeShortcut': {
       return register(async () => {
-        await patchControledMihomoConfig({ mode: 'global' })
-        await patchMihomoConfig({ mode: 'global' })
+        await setOutboundMode('global')
         void showNotification({
           title: '已切换至全局模式'
         })
-        mainWindow?.webContents.send('controledMihomoConfigUpdated')
-        ipcMain.emit('updateTrayMenu')
       })
     }
     case 'directModeShortcut': {
       return register(async () => {
-        await patchControledMihomoConfig({ mode: 'direct' })
-        await patchMihomoConfig({ mode: 'direct' })
+        await setOutboundMode('direct')
         void showNotification({
           title: '已切换至直连模式'
         })
-        mainWindow?.webContents.send('controledMihomoConfigUpdated')
-        ipcMain.emit('updateTrayMenu')
       })
     }
     case 'quitWithoutCoreShortcut': {

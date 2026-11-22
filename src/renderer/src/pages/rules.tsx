@@ -10,10 +10,9 @@ import { useRules } from '@renderer/hooks/use-rules'
 import { includesIgnoreCase } from '@renderer/utils/includes'
 import {
   getRuntimeConfig,
-  getCurrentProfileRules,
+  getRuleEditorState,
   mihomoProxies,
-  setCurrentProfileRules,
-  restartCore
+  setCurrentProfileRules
 } from '@renderer/utils/ipc'
 import { notify } from '@renderer/utils/notification'
 import { parseMihomoRule } from '@renderer/utils/mihomo-rule'
@@ -46,7 +45,8 @@ function createRuleDetail(sourceRule: string, index: number): ControllerRulesDet
 const Rules: React.FC = () => {
   const { rules, mutate } = useRules()
   const [filter, setFilter] = useState('')
-  const [sourceRules, setSourceRules] = useState<string[]>([])
+  const [ruleSource, setRuleSource] = useState<RuleEditorState>()
+  const sourceRules = ruleSource?.rules ?? []
   const [sourceRulesLoaded, setSourceRulesLoaded] = useState(false)
   const [targetOptions, setTargetOptions] = useState<string[]>([])
   const [subRuleOptions, setSubRuleOptions] = useState<string[]>([])
@@ -57,16 +57,13 @@ const Rules: React.FC = () => {
   const loadSourceRules = useCallback(async (): Promise<void> => {
     setSourceRulesLoaded(false)
     try {
-      const [config, profileRules] = await Promise.all([
-        getRuntimeConfig(),
-        getCurrentProfileRules()
-      ])
-      setSourceRules(profileRules)
-      setSubRuleOptions(Object.keys(config['sub-rules'] ?? {}).sort((a, b) => a.localeCompare(b)))
+      const [config, source] = await Promise.all([getRuntimeConfig(), getRuleEditorState()])
+      setRuleSource(source)
+      setSubRuleOptions(Object.keys(config?.['sub-rules'] ?? {}).sort((a, b) => a.localeCompare(b)))
 
       const configuredTargets = [
-        ...(config['proxy-groups'] ?? []).map((group) => group.name),
-        ...(config.proxies ?? []).map((proxy) => proxy.name)
+        ...(config?.['proxy-groups'] ?? []).map((group) => group.name),
+        ...(config?.proxies ?? []).map((proxy) => proxy.name)
       ]
       let controllerTargets: string[] = []
       try {
@@ -76,14 +73,10 @@ const Rules: React.FC = () => {
         // The runtime config still provides usable targets while the controller is reconnecting.
       }
       const specialTargets = ['DIRECT', 'REJECT', 'REJECT-DROP', 'PASS']
+      const generated = new Set(source.generatedProxyNames)
       const allTargets = [
         ...new Set([...specialTargets, ...controllerTargets, ...configuredTargets])
-      ].filter(
-        (target) =>
-          !/^前置代理(?:_\d+)?$/.test(target) &&
-          !/^__SPARKLE_PRE_PROXY(?:_DIRECT)?__(?:_\d+)?$/.test(target) &&
-          !/^__SPARKLE_POST_PROXY__(?:_\d+)?$/.test(target)
-      )
+      ].filter((target) => !generated.has(target))
       setTargetOptions([
         ...specialTargets.filter((target) => allTargets.includes(target)),
         ...allTargets
@@ -98,19 +91,21 @@ const Rules: React.FC = () => {
 
   useEffect(() => {
     void loadSourceRules()
-    const unsubscribeCoreStarted = window.electron.ipcRenderer.on('core-started', () => {
+    const unsubscribe = window.electron.ipcRenderer.on('rulesUpdated', () => {
       void loadSourceRules()
     })
-    return (): void => unsubscribeCoreStarted()
+    return (): void => unsubscribe()
   }, [loadSourceRules])
 
   const persistRules = useCallback(
     async (nextRules: string[]): Promise<boolean> => {
+      if (!ruleSource) return false
       setIsSaving(true)
       try {
-        await setCurrentProfileRules(nextRules)
-        await restartCore()
-        setSourceRules(nextRules)
+        const rules = await setCurrentProfileRules(ruleSource, nextRules)
+        setRuleSource((source) =>
+          source?.current === ruleSource.current && source ? { ...source, rules } : source
+        )
         mutate()
         return true
       } catch (error) {
@@ -120,14 +115,15 @@ const Rules: React.FC = () => {
         setIsSaving(false)
       }
     },
-    [mutate]
+    [mutate, ruleSource]
   )
 
   const filteredRules = useMemo(() => {
     const ruleDetails = new Map(rules?.rules.map((rule) => [rule.index, rule]) ?? [])
     return sourceRules
       .map((sourceRule, sourceIndex) => {
-        const rule = ruleDetails.get(sourceIndex) ?? createRuleDetail(sourceRule, sourceIndex)
+        const index = sourceIndex + (ruleSource?.ruleOffset ?? 0)
+        const rule = ruleDetails.get(index) ?? createRuleDetail(sourceRule, index)
         return { rule, sourceIndex, sourceRule }
       })
       .filter(({ rule, sourceRule }) => {
@@ -139,7 +135,7 @@ const Rules: React.FC = () => {
           includesIgnoreCase(rule.proxy, filter)
         )
       })
-  }, [filter, rules, sourceRules])
+  }, [filter, ruleSource?.ruleOffset, rules, sourceRules])
 
   const moveRule = (index: number, target: 'up' | 'down' | 'top' | 'bottom'): void => {
     const nextRules = [...sourceRules]

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { applyPreProxy, restorePersistedPreProxyRules } from '../src/main/core/preProxy'
 import { applyPostProxy, restorePersistedPostProxyRules } from '../src/main/core/postProxy'
+import { setProfileMode } from '../src/main/core/proxy-routing'
+import { applyProfileRuleEdits } from '../src/main/core/profile-rule-edits'
 import { mergeProxySettings } from '../src/main/config/proxy-settings'
 import { parseYaml, stringifyYaml } from '../src/main/utils/yaml'
 import { normalizeThemeCss } from '../src/main/utils/theme-css'
@@ -114,22 +116,30 @@ test('preproxy DIRECT option handles groups, nested rules and rule options', () 
   assert.equal(profile.rules![3], rules[3])
   assert.equal(profile['sub-rules']!.子规则[1], 'MATCH,前置代理')
   assert.deepEqual(profile['proxy-groups']![0].proxies, ['节点', '前置代理'])
-  assert.deepEqual(restorePersistedPreProxyRules(profile.rules!), rules)
 })
 
-test('preproxy chooses a unique name and switches direct runtime mode for proxyDirect', () => {
+test('DIRECT capture uses private rules and leaves a custom GLOBAL group intact', () => {
   const profile = createProfile()
   profile.mode = 'direct'
-  profile.proxies!.push({ ...node, name: '前置代理' }, { ...node, name: '前置代理_2' })
-  applyPreProxy(profile, { enable: true, proxyDirect: true, node })
+  const global = { name: 'GLOBAL', type: 'select', proxies: ['DIRECT', '节点'] }
+  profile['proxy-groups']!.push(global, { ...global, name: '前置代理' })
+  profile.proxies!.push({ ...node, name: '前置代理_2' })
+  const preProxy = applyPreProxy(profile, { enable: true, proxyDirect: true, node })
   assert.equal(profile.proxies![0].name, '前置代理_3')
+  const rules = [...profile.rules!]
+  setProfileMode(profile, 'direct', preProxy)
+  assert.equal(profile.mode, 'rule')
+  assert.deepEqual(profile.rules!.slice(0, 2), ['MATCH,前置代理_3', 'MATCH,REJECT'])
+  assert.deepEqual(profile['proxy-groups']![1], global)
+  setProfileMode(profile, 'global', preProxy, 'direct')
   assert.equal(profile.mode, 'global')
+  assert.deepEqual(profile.rules, rules)
 })
 
 test('postproxy shares landing nodes by target and preserves DIRECT and SUB-RULE', () => {
   const profile = createProfile()
   const rules = [...profile.rules!]
-  profile['proxy-groups']![0]['exclude-filter'] = '旧排除'
+  profile['proxy-groups']![0]['exclude-filter'] = '^旧排除`^备用'
   applyPostProxy(profile, { enable: true, node })
   const landingNodes = profile.proxies!.filter((proxy) => proxy.name.startsWith('__SPARKLE_POST'))
   assert.equal(landingNodes.length, 2)
@@ -139,32 +149,38 @@ test('postproxy shares landing nodes by target and preserves DIRECT and SUB-RULE
   assert.equal(profile.rules![4], `MATCH,${landingNodes[0].name}`)
   assert.deepEqual(profile.rules!.slice(1, 4), rules.slice(1, 4))
   assert.equal(profile['sub-rules']!.子规则[0], `DOMAIN,other.test,${landingNodes[1].name}`)
-  const exclude = new RegExp(String(profile['proxy-groups']![0]['exclude-filter']))
-  assert.ok(exclude.test('旧排除'))
-  assert.ok(exclude.test(landingNodes[0].name))
-  assert.deepEqual(restorePersistedPostProxyRules(profile.rules!, profile.proxies), rules)
+  const exclude = String(profile['proxy-groups']![0]['exclude-filter']).split('`')
+  assert.deepEqual(exclude.slice(0, 2), ['^旧排除', '^备用'])
+  assert.ok(new RegExp(exclude[2]).test(landingNodes[0].name))
 })
 
-test('combined pre/post chain restores original editable rules without internal targets', () => {
+test('combined pre/post chain skips generated preproxy by identity', () => {
   const profile = createProfile()
   const rules = [...profile.rules!]
-  applyPreProxy(profile, { enable: true, proxyDirect: true, node })
-  applyPostProxy(profile, { enable: true, node })
+  const preProxy = applyPreProxy(profile, { enable: true, proxyDirect: true, node })
+  applyPostProxy(profile, { enable: true, node }, preProxy)
   assert.equal(profile.proxies!.find((proxy) => proxy.name === '节点')!['dialer-proxy'], '前置代理')
   assert.equal(profile.rules![1], 'IP-CIDR,10.0.0.0/8,前置代理,no-resolve,src')
-  assert.deepEqual(
-    restorePersistedPostProxyRules(restorePersistedPreProxyRules(profile.rules!), profile.proxies),
-    rules
-  )
+  assert.equal(profile.rules![3], rules[3])
 })
 
 test('persisted legacy preproxy targets migrate to DIRECT with options intact', () => {
   assert.deepEqual(
-    restorePersistedPreProxyRules([
-      'MATCH,__SPARKLE_PRE_PROXY_DIRECT___2',
-      'IP-CIDR,10.0.0.0/8,__SPARKLE_PRE_PROXY__,no-resolve,src'
-    ]),
-    ['MATCH,DIRECT', 'IP-CIDR,10.0.0.0/8,DIRECT,no-resolve,src']
+    restorePersistedPreProxyRules(
+      [
+        'MATCH,__SPARKLE_PRE_PROXY_DIRECT___2',
+        'IP-CIDR,10.0.0.0/8,__SPARKLE_PRE_PROXY__,no-resolve,src',
+        'DOMAIN,example.test,前置代理',
+        'SUB-RULE,(NETWORK,TCP),__SPARKLE_PRE_PROXY__'
+      ],
+      new Set()
+    ),
+    [
+      'MATCH,DIRECT',
+      'IP-CIDR,10.0.0.0/8,DIRECT,no-resolve,src',
+      'DOMAIN,example.test,前置代理',
+      'SUB-RULE,(NETWORK,TCP),__SPARKLE_PRE_PROXY__'
+    ]
   )
 })
 
@@ -173,13 +189,75 @@ test('persisted postproxy chains recover original target and handle cycles', () 
     { ...node, name: '__SPARKLE_POST_PROXY__', 'dialer-proxy': '__SPARKLE_POST_PROXY___2' },
     { ...node, name: '__SPARKLE_POST_PROXY___2', 'dialer-proxy': '代理组' }
   ]
-  assert.deepEqual(restorePersistedPostProxyRules(['MATCH,__SPARKLE_POST_PROXY__'], proxies), [
-    'MATCH,代理组'
-  ])
+  assert.deepEqual(
+    restorePersistedPostProxyRules(['MATCH,__SPARKLE_POST_PROXY__'], proxies, new Set()),
+    ['MATCH,代理组']
+  )
   proxies[1]['dialer-proxy'] = '__SPARKLE_POST_PROXY__'
-  assert.deepEqual(restorePersistedPostProxyRules(['MATCH,__SPARKLE_POST_PROXY__'], proxies), [
-    'MATCH,DIRECT'
-  ])
+  assert.deepEqual(
+    restorePersistedPostProxyRules(['MATCH,__SPARKLE_POST_PROXY__'], proxies, new Set()),
+    ['MATCH,__SPARKLE_POST_PROXY__']
+  )
+})
+
+test('preproxy respects existing dialers, provider download routes and provider expressions', () => {
+  const profile = createProfile()
+  const original = {
+    type: 'http',
+    proxy: '下载入口',
+    override: { 'override-expr': ['.udp = true'] }
+  }
+  profile['proxy-providers']!.订阅 = original
+  profile.proxies![0]['dialer-proxy'] = '自定义链路'
+  const group = profile['proxy-groups']![0]
+  group['default-selected'] = 'DIRECT'
+  group['empty-fallback'] = 'DIRECT'
+  applyPreProxy(profile, { enable: true, proxyDirect: true, node })
+  assert.equal(profile.proxies![1]['dialer-proxy'], '自定义链路')
+  assert.deepEqual(profile['proxy-providers']!.订阅, original)
+  assert.deepEqual(profile['proxy-groups']![0].proxies, ['前置代理', '节点'])
+  assert.equal(profile['proxy-groups']![0]['default-selected'], '前置代理')
+  assert.equal(profile['proxy-groups']![0]['empty-fallback'], '前置代理')
+})
+
+test('postproxy preserves control targets and allocates stable landing names across rule order changes', () => {
+  const profile = createProfile()
+  profile['proxy-groups']!.push({
+    name: '继续匹配',
+    type: 'select',
+    proxies: ['PASS-RULE', '节点']
+  })
+  profile.rules = ['DOMAIN,first.test,节点', 'DOMAIN,continue.test,继续匹配', 'MATCH,代理组']
+  profile['sub-rules'] = { 嵌套: ['MATCH,PASS-RULE'] }
+  const reversed = structuredClone(profile)
+  reversed.rules!.reverse()
+  const first = applyPostProxy(profile, { enable: true, node })
+  const second = applyPostProxy(reversed, { enable: true, node })
+  assert.deepEqual(new Set(first), new Set(second))
+  assert.equal(profile.rules[1], 'DOMAIN,continue.test,继续匹配')
+  assert.deepEqual(profile['sub-rules'].嵌套, ['MATCH,PASS-RULE'])
+
+  const collision = createProfile()
+  collision.rules = ['MATCH,节点']
+  collision['proxy-groups']!.push({ name: first[0], type: 'select', proxies: ['节点'] })
+  assert.equal(applyPostProxy(collision, { enable: true, node })[0], `${first[0]}_2`)
+})
+
+test('profile rule edits preserve local moves and incorporate new override rules', () => {
+  assert.deepEqual(
+    applyProfileRuleEdits(['override', 'a', 'b', 'c', 'match'], {
+      base: ['a', 'b', 'match'],
+      rules: ['b', 'local', 'a', 'match']
+    }),
+    ['b', 'override', 'local', 'a', 'c', 'match']
+  )
+  assert.deepEqual(
+    applyProfileRuleEdits(['added', 'a', 'match'], {
+      base: ['a', 'remove', 'match'],
+      rules: ['a', 'match']
+    }),
+    ['added', 'a', 'match']
+  )
 })
 
 for (const rule of [

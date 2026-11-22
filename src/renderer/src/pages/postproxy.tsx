@@ -5,7 +5,7 @@ import SettingCard from '@renderer/components/base/base-setting-card'
 import SettingItem from '@renderer/components/base/base-setting-item'
 import { PRE_PROXY_TEMPLATES } from '@renderer/components/preproxy/pre-proxy-templates'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
-import { restartCore } from '@renderer/utils/ipc'
+import { updateProxySettings } from '@renderer/utils/ipc'
 import { notify } from '@renderer/utils/notification'
 import { dump, load } from 'js-yaml'
 import React, { useEffect, useRef, useState } from 'react'
@@ -36,7 +36,7 @@ function parseNode(source: string): Record<string, unknown> {
 }
 
 const PostProxy: React.FC = () => {
-  const { appConfig, patchAppConfig } = useAppConfig()
+  const { appConfig } = useAppConfig()
   const initialized = useRef(false)
   const [source, setSource] = useState(stringifyNode(DEFAULT_NODE))
   const [savedSource, setSavedSource] = useState(source)
@@ -55,9 +55,7 @@ const PostProxy: React.FC = () => {
     setSaving(true)
     try {
       const node = parseNode(source)
-      const config = await patchAppConfig({ postProxy: { ...postProxy, node } })
-      if (!config) return
-      if (postProxy.enable) await restartCore()
+      const config = await updateProxySettings({ postProxy: { node } })
       const saved = stringifyNode(config.postProxy?.node ?? node)
       setSavedSource(saved)
       setSource((draft) => (draft === source ? saved : draft))

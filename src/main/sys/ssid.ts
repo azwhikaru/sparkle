@@ -1,9 +1,8 @@
 import { exec } from 'child_process'
 import { promisify } from 'util'
-import { getAppConfig, patchControledMihomoConfig } from '../config'
-import { patchMihomoConfig } from '../core/mihomoApi'
-import { mainWindow } from '..'
-import { ipcMain, net } from 'electron'
+import { getAppConfig } from '../config'
+import { setOutboundMode } from '../core/manager'
+import { net } from 'electron'
 import { getDefaultDevice } from '../core/network'
 
 export async function getCurrentSSID(): Promise<string | undefined> {
@@ -38,18 +37,8 @@ export async function checkSSID(): Promise<void> {
     if (pauseSSID.length === 0) return
     const currentSSID = await getCurrentSSID()
     if (currentSSID === lastSSID) return
+    await setOutboundMode(currentSSID && pauseSSID.includes(currentSSID) ? 'direct' : 'rule')
     lastSSID = currentSSID
-    if (currentSSID && pauseSSID.includes(currentSSID)) {
-      await patchControledMihomoConfig({ mode: 'direct' })
-      await patchMihomoConfig({ mode: 'direct' })
-      mainWindow?.webContents.send('controledMihomoConfigUpdated')
-      ipcMain.emit('updateTrayMenu')
-    } else {
-      await patchControledMihomoConfig({ mode: 'rule' })
-      await patchMihomoConfig({ mode: 'rule' })
-      mainWindow?.webContents.send('controledMihomoConfigUpdated')
-      ipcMain.emit('updateTrayMenu')
-    }
   } catch {
     // ignore
   }

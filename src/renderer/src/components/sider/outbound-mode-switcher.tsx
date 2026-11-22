@@ -2,7 +2,8 @@ import { Tabs } from '@heroui/react'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-config'
 import { useGroups } from '@renderer/hooks/use-groups'
-import { mihomoCloseConnections, patchMihomoConfig } from '@renderer/utils/ipc'
+import { mihomoCloseConnections, setOutboundMode } from '@renderer/utils/ipc'
+import { notify } from '@renderer/utils/notification'
 
 interface Props {
   iconOnly?: boolean
@@ -10,20 +11,21 @@ interface Props {
 }
 
 const OutboundModeSwitcher: React.FC<Props> = ({ iconOnly, expanded = false }: Props) => {
-  const { controledMihomoConfig, patchControledMihomoConfig } = useControledMihomoConfig()
+  const { controledMihomoConfig } = useControledMihomoConfig()
   const { mutate: mutateGroups } = useGroups()
   const { appConfig } = useAppConfig()
   const { autoCloseConnection = true } = appConfig || {}
   const { mode } = controledMihomoConfig || {}
 
   const onChangeMode = async (mode: OutboundMode): Promise<void> => {
-    await patchControledMihomoConfig({ mode })
-    await patchMihomoConfig({ mode })
-    if (autoCloseConnection) {
-      await mihomoCloseConnections()
+    if (mode === controledMihomoConfig?.mode) return
+    try {
+      await setOutboundMode(mode)
+      if (autoCloseConnection) await mihomoCloseConnections()
+      mutateGroups()
+    } catch (error) {
+      notify(error, { variant: 'danger' })
     }
-    mutateGroups()
-    window.electron.ipcRenderer.send('updateTrayMenu')
   }
   if (!mode) return null
   return (

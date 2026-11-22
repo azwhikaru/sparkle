@@ -41,7 +41,6 @@ import {
   setFileStr,
   saveFileStrWithElevation,
   setProfileStr,
-  setCurrentProfileRules,
   updateProfileItem,
   setProfileConfig,
   getOverrideConfig,
@@ -62,7 +61,15 @@ import {
   subStoreFrontendPort,
   subStorePort
 } from '../resolve/server'
-import { quitWithoutCore, restartCore, startNetworkDetection, stopCore } from '../core/manager'
+import {
+  quitWithoutCore,
+  restartCore,
+  setOutboundMode,
+  startNetworkDetection,
+  stopCore,
+  updateProfileRules,
+  updateProxySettings
+} from '../core/manager'
 import { stopNetworkDetection } from '../core/network'
 import {
   checkCorePermission,
@@ -112,7 +119,7 @@ import {
   getRawProfileStr,
   getCurrentProfileStr,
   getOverrideProfileStr,
-  getCurrentProfileRules
+  getRuleEditorState
 } from '../core/factory'
 import { listWebdavBackups, webdavBackup, webdavDelete, webdavRestore } from '../resolve/backup'
 import { getInterfaces } from '../sys/interface'
@@ -290,6 +297,8 @@ export function registerIpcMainHandlers(): void {
   handle('mihomoGroupDelay', (_e, group, url) => ipcErrorWrapper(mihomoGroupDelay)(group, url))
   handle('mihomoRulesDisable', (_e, rules) => ipcErrorWrapper(mihomoRulesDisable)(rules))
   handle('patchMihomoConfig', (_e, patch) => ipcErrorWrapper(patchMihomoConfig)(patch))
+  handle('setOutboundMode', (_e, mode) => ipcErrorWrapper(setOutboundMode)(mode))
+  handle('updateProxySettings', (_e, patch) => ipcErrorWrapper(updateProxySettings)(patch))
   handle('restartMihomoLogs', ipcErrorWrapper(restartMihomoLogs))
   handle('checkAutoRun', ipcErrorWrapper(checkAutoRun))
   handle('enableAutoRun', ipcErrorWrapper(enableAutoRun))
@@ -320,7 +329,9 @@ export function registerIpcMainHandlers(): void {
     )
   }
   handle('setProfileStr', (_e, id, str) => ipcErrorWrapper(setProfileStr)(id, str))
-  handle('setCurrentProfileRules', (_e, rules) => ipcErrorWrapper(setCurrentProfileRules)(rules))
+  handle('setCurrentProfileRules', (_e, rules, editor) =>
+    ipcErrorWrapper(updateProfileRules)(editor, rules)
+  )
   handle('updateProfileItem', (_e, item) => ipcErrorWrapper(updateProfileItem)(item))
   handle('changeCurrentProfile', (_e, id) => ipcErrorWrapper(changeCurrentProfile)(id))
   handle('addProfileItem', (_e, item) => ipcErrorWrapper(addProfileItem)(item))
@@ -379,7 +390,7 @@ export function registerIpcMainHandlers(): void {
   handle('getRawProfileStr', ipcErrorWrapper(getRawProfileStr))
   handle('getCurrentProfileStr', ipcErrorWrapper(getCurrentProfileStr))
   handle('getOverrideProfileStr', ipcErrorWrapper(getOverrideProfileStr))
-  handle('getCurrentProfileRules', ipcErrorWrapper(getCurrentProfileRules))
+  handle('getRuleEditorState', () => getRuleEditorState())
   handle('getRuntimeConfig', ipcErrorWrapper(getRuntimeConfig))
   handle('downloadAndInstallUpdate', (_e, version, tag) =>
     ipcErrorWrapper(downloadAndInstallUpdate)(version, tag)

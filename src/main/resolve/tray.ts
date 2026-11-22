@@ -13,8 +13,7 @@ import {
   mihomoChangeProxy,
   mihomoCloseConnections,
   mihomoGroups,
-  mihomoGroupDelay,
-  patchMihomoConfig
+  mihomoGroupDelay
 } from '../core/mihomoApi'
 import { mainWindow, setNotQuitDialog, showMainWindow, triggerMainWindow } from '..'
 import { runWebhookOperation } from './webhook'
@@ -31,12 +30,20 @@ import {
 } from 'electron'
 import { dataDir, logDir, mihomoCoreDir, mihomoWorkDir } from '../utils/dirs'
 import { triggerSysProxy } from '../sys/sysproxy'
-import { quitWithoutCore, restartCore } from '../core/manager'
+import { quitWithoutCore, restartCore, setOutboundMode } from '../core/manager'
+import { showNotification } from '../utils/notification'
 import { floatingWindow, triggerFloatingWindow } from './floatingWindow'
 import { is } from '@electron-toolkit/utils'
 import { extname, join } from 'path'
 import { applyTheme } from './theme'
 import { existsSync } from 'fs'
+
+function selectOutboundMode(mode: OutboundMode): void {
+  void setOutboundMode(mode).catch((error) => {
+    void showNotification({ title: '切换出站模式失败', body: String(error), variant: 'danger' })
+    ipcMain.emit('updateTrayMenu')
+  })
+}
 
 export let tray: Tray | null = null
 export let customTrayWindow: BrowserWindow | null = null
@@ -364,13 +371,7 @@ export const buildContextMenu = async (): Promise<Menu> => {
           accelerator: ruleModeShortcut,
           type: 'radio',
           checked: mode === 'rule',
-          click: async (): Promise<void> => {
-            await patchControledMihomoConfig({ mode: 'rule' })
-            await patchMihomoConfig({ mode: 'rule' })
-            mainWindow?.webContents.send('controledMihomoConfigUpdated')
-            mainWindow?.webContents.send('groupsUpdated')
-            ipcMain.emit('updateTrayMenu')
-          }
+          click: () => selectOutboundMode('rule')
         },
         {
           id: 'global',
@@ -378,13 +379,7 @@ export const buildContextMenu = async (): Promise<Menu> => {
           accelerator: globalModeShortcut,
           type: 'radio',
           checked: mode === 'global',
-          click: async (): Promise<void> => {
-            await patchControledMihomoConfig({ mode: 'global' })
-            await patchMihomoConfig({ mode: 'global' })
-            mainWindow?.webContents.send('controledMihomoConfigUpdated')
-            mainWindow?.webContents.send('groupsUpdated')
-            ipcMain.emit('updateTrayMenu')
-          }
+          click: () => selectOutboundMode('global')
         },
         {
           id: 'direct',
@@ -392,13 +387,7 @@ export const buildContextMenu = async (): Promise<Menu> => {
           accelerator: directModeShortcut,
           type: 'radio',
           checked: mode === 'direct',
-          click: async (): Promise<void> => {
-            await patchControledMihomoConfig({ mode: 'direct' })
-            await patchMihomoConfig({ mode: 'direct' })
-            mainWindow?.webContents.send('controledMihomoConfigUpdated')
-            mainWindow?.webContents.send('groupsUpdated')
-            ipcMain.emit('updateTrayMenu')
-          }
+          click: () => selectOutboundMode('direct')
         }
       ]
     },

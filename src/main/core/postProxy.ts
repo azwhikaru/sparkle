@@ -1,185 +1,124 @@
-import { isPreProxyName } from './preProxy'
+import { createHash } from 'node:crypto'
+import {
+  allocateProxyName,
+  localProxyTypes,
+  proxyNames,
+  rewriteProfileRuleTargets,
+  rewriteRuleTarget
+} from './proxy-routing'
 
-const POST_PROXY_BASE_NAME = '__SPARKLE_POST_PROXY__'
-const LOCAL_TARGETS = new Set([
+const POST_PROXY_PREFIX = '__SPARKLE_POST_PROXY__'
+const LEGACY_POST_PROXY_NAME = /^__SPARKLE_POST_PROXY__(?:_\d+)?$/
+const LOCAL_TARGETS = [
   'DIRECT',
   'REJECT',
   'REJECT-DROP',
   'PASS',
+  'PASS-RULE',
   'COMPATIBLE',
   'DNS',
   'GLOBAL'
-])
-const POST_PROXY_EXCLUDE_PATTERN = '^__SPARKLE_POST_PROXY__(?:_\\d+)?$'
-const POST_PROXY_PATTERN = /^__SPARKLE_POST_PROXY__(?:_\d+)?$/
-
-function isProxyNode(value: unknown): value is MihomoProxy {
-  return Boolean(
-    value &&
-      typeof value === 'object' &&
-      typeof (value as Partial<MihomoProxy>).name === 'string' &&
-      typeof (value as Partial<MihomoProxy>).type === 'string'
-  )
-}
-
-function splitRule(rule: string): string[] {
-  const parts: string[] = []
-  let current = ''
-  let depth = 0
-
-  for (const character of rule) {
-    if (character === '(') depth += 1
-    if (character === ')' && depth > 0) depth -= 1
-
-    if (character === ',' && depth === 0) {
-      parts.push(current.trim())
-      current = ''
-    } else {
-      current += character
-    }
-  }
-
-  parts.push(current.trim())
-  return parts
-}
-
-export function isPostProxyName(name: string): boolean {
-  return POST_PROXY_PATTERN.test(name)
-}
+]
 
 export function restorePersistedPostProxyRules(
   rules: string[],
-  proxies: MihomoProxy[] = []
+  proxies: MihomoProxy[],
+  userNames: ReadonlySet<string>
 ): string[] {
-  const originalTargets = new Map<string, string>()
+  const dialers = new Map(
+    proxies
+      .filter((proxy) => LEGACY_POST_PROXY_NAME.test(proxy?.name) && !userNames.has(proxy.name))
+      .map((proxy) => [proxy.name, proxy['dialer-proxy']])
+  )
+  return rules.map((rule) =>
+    rewriteRuleTarget(rule, (target) => {
+      let current = target
+      const seen = new Set<string>()
+      while (dialers.has(current)) {
+        const next = dialers.get(current)
+        if (!next || seen.has(current)) return target
+        seen.add(current)
+        current = next
+      }
+      return current
+    })
+  )
+}
+
+function findPassGroups(groups: MihomoProxyGroup[]): Set<string> {
+  const passTargets = new Set(['PASS', 'PASS-RULE'])
+  const parents = new Map<string, string[]>()
+  for (const group of groups) {
+    if (!group || typeof group.name !== 'string') continue
+    const members: unknown[] = Array.isArray(group.proxies) ? group.proxies : []
+    for (const member of [...members, group['empty-fallback']]) {
+      if (typeof member !== 'string') continue
+      const names = parents.get(member) ?? []
+      names.push(group.name)
+      parents.set(member, names)
+    }
+  }
+  for (const target of passTargets) {
+    for (const parent of parents.get(target) ?? []) passTargets.add(parent)
+  }
+  return passTargets
+}
+
+export function applyPostProxy(
+  profile: MihomoConfig,
+  config?: IPostProxyConfig,
+  preProxy?: string
+): string[] {
+  if (!config?.enable) return []
+  if (typeof config.node?.type !== 'string' || !config.node.type.trim()) {
+    throw new Error('后置代理节点必须配置有效的代理类型')
+  }
+
+  const proxies = profile.proxies ?? []
+  const groups = profile['proxy-groups'] ?? []
+  const names = proxyNames(profile)
+  const dialTargets = new Set([...proxies, ...groups].map((item) => item?.name))
+  const skippedTargets = findPassGroups(groups)
+  for (const name of LOCAL_TARGETS) skippedTargets.add(name)
+  if (preProxy) skippedTargets.add(preProxy)
   for (const proxy of proxies) {
-    if (
-      typeof proxy?.name === 'string' &&
-      isPostProxyName(proxy.name) &&
-      typeof proxy['dialer-proxy'] === 'string' &&
-      proxy['dialer-proxy'].trim()
-    ) {
-      originalTargets.set(proxy.name, proxy['dialer-proxy'])
+    if (typeof proxy?.type === 'string' && localProxyTypes.has(proxy.type.toLowerCase())) {
+      skippedTargets.add(proxy.name)
     }
   }
 
-  const resolveOriginalTarget = (name: string): string | undefined => {
-    const visited = new Set<string>()
-    let target = name
-    while (isPostProxyName(target)) {
-      if (visited.has(target)) return undefined
-      visited.add(target)
-      const nextTarget = originalTargets.get(target)
-      if (!nextTarget) return undefined
-      target = nextTarget
-    }
-    return target
-  }
-
-  return rules.map((rule) => {
-    const parts = splitRule(rule)
-    if (parts.length < 2) return rule
-
-    let targetIndex = parts.length - 1
-    while (targetIndex > 0) {
-      const option = parts[targetIndex].toLowerCase()
-      if (option !== 'no-resolve' && option !== 'src') break
-      targetIndex -= 1
-    }
-
-    const target = parts[targetIndex]
-    if (!target || !isPostProxyName(target)) return rule
-
-    parts[targetIndex] = resolveOriginalTarget(target) || 'DIRECT'
-    return parts.join(',')
-  })
-}
-
-function createNameFactory(proxies: MihomoProxy[]): () => string {
-  const names = new Set(proxies.map((proxy) => proxy.name))
-  let suffix = 1
-
-  return () => {
-    let name = suffix === 1 ? POST_PROXY_BASE_NAME : `${POST_PROXY_BASE_NAME}_${suffix}`
-    while (names.has(name)) {
-      suffix += 1
-      name = `${POST_PROXY_BASE_NAME}_${suffix}`
-    }
-    names.add(name)
-    suffix += 1
-    return name
-  }
-}
-
-/**
- * Makes the configured node the final hop for rule-based proxy targets.
- * Each distinct target gets a landing-node clone whose dialer-proxy points to the original target.
- */
-export function applyPostProxy(profile: MihomoConfig, config?: IPostProxyConfig): void {
-  if (!config?.enable || !config.node || typeof config.node !== 'object') return
-  if (typeof config.node.type !== 'string' || config.node.type.trim() === '') return
-
-  const proxies = Array.isArray(profile.proxies) ? profile.proxies.filter(isProxyNode) : []
-  const nextName = createNameFactory(proxies)
   const landingNodes = new Map<string, MihomoProxy>()
-
-  const rewriteRule = (rule: string): string => {
-    const parts = splitRule(rule)
-    const type = parts[0]?.toUpperCase()
-    if (!type || type === 'SUB-RULE' || parts.length < 2) return rule
-
-    let targetIndex = parts.length - 1
-    while (targetIndex > 0) {
-      const option = parts[targetIndex].toLowerCase()
-      if (option !== 'no-resolve' && option !== 'src') break
-      targetIndex -= 1
-    }
-
-    const target = parts[targetIndex]
-    if (!target || LOCAL_TARGETS.has(target.toUpperCase()) || isPreProxyName(target)) {
-      return rule
-    }
-
+  rewriteProfileRuleTargets(profile, (target) => {
+    if (skippedTargets.has(target)) return target
+    if (!dialTargets.has(target)) throw new Error(`后置代理规则引用不存在的出站：${target}`)
     let landingNode = landingNodes.get(target)
     if (!landingNode) {
+      const hash = createHash('sha256').update(target).digest('hex').slice(0, 12)
       landingNode = {
         ...config.node,
-        name: nextName(),
+        name: allocateProxyName(names, `${POST_PROXY_PREFIX}${hash}`),
         'dialer-proxy': target
       } as MihomoProxy
       landingNodes.set(target, landingNode)
     }
-    parts[targetIndex] = landingNode.name
-    return parts.join(',')
-  }
+    return landingNode.name
+  })
 
-  if (Array.isArray(profile.rules)) {
-    profile.rules = profile.rules.map((rule) => (typeof rule === 'string' ? rewriteRule(rule) : rule))
-  }
-
-  if (profile['sub-rules'] && typeof profile['sub-rules'] === 'object') {
-    profile['sub-rules'] = Object.fromEntries(
-      Object.entries(profile['sub-rules']).map(([name, rules]) => [
-        name,
-        Array.isArray(rules)
-          ? rules.map((rule) => (typeof rule === 'string' ? rewriteRule(rule) : rule))
-          : rules
-      ])
-    )
-  }
-
-  if (landingNodes.size > 0) {
-    profile.proxies = [...landingNodes.values(), ...proxies]
-    profile['proxy-groups'] = profile['proxy-groups']?.map((group) => {
-      if (!group['include-all'] && !group['include-all-proxies']) return group
-      const excludeFilter =
-        typeof group['exclude-filter'] === 'string' ? group['exclude-filter'].trim() : ''
+  const landings = [...landingNodes.values()]
+  if (landings.length === 0) return []
+  profile.proxies = [...landings, ...proxies]
+  const landingNames = landings.map((node) => node.name)
+  const exclusion = `^(?:${landingNames.join('|')})$`
+  if (Array.isArray(profile['proxy-groups'])) {
+    profile['proxy-groups'] = groups.map((group) => {
+      if (!group?.['include-all'] && !group?.['include-all-proxies']) return group
+      const existing = group['exclude-filter']
       return {
         ...group,
-        'exclude-filter': excludeFilter
-          ? `(?:${excludeFilter})|(?:${POST_PROXY_EXCLUDE_PATTERN})`
-          : POST_PROXY_EXCLUDE_PATTERN
+        'exclude-filter':
+          typeof existing === 'string' && existing ? `${existing}\`${exclusion}` : exclusion
       }
     })
   }
+  return landingNames
 }

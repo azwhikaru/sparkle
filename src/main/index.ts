@@ -291,28 +291,25 @@ export async function createWindow(appConfig?: AppConfig): Promise<void> {
         ...(is.dev ? { webSecurity: false } : {})
       }
     })
-    windowStateManager.attach(mainWindow)
+    const window = mainWindow
+    windowStateManager.attach(window)
     setDockVisible(config.useDockIcon ?? true)
-    mainWindow.on('show', () => dockVisibility.setWindowVisible(true))
-    mainWindow.on('hide', () => {
-      dockVisibility.setWindowVisible(mainWindow?.isMinimized() ?? false)
-    })
     const initialContentPromise = waitForInitialContent(mainWindow)
     mainWindow.webContents.on('did-fail-load', () => {
       mainWindow?.webContents.reload()
     })
 
-    mainWindow.on('close', async (event) => {
+    window.on('close', async (event) => {
       event.preventDefault()
-      mainWindow?.hide()
+      window.hide()
       if (windowShown) {
         await scheduleLightweightMode()
       }
     })
 
-    mainWindow.on('closed', () => {
-      mainWindow = null
-      dockVisibility.setWindowVisible(false)
+    dockVisibility.watchWindow(window)
+    window.on('closed', () => {
+      if (mainWindow === window) mainWindow = null
     })
 
     mainWindow.on('session-end', async () => {

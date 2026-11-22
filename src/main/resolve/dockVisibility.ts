@@ -4,6 +4,10 @@ interface Dock {
   isVisible: () => boolean
 }
 
+interface DockWindow {
+  on(event: 'show' | 'close' | 'closed', listener: () => void): unknown
+}
+
 // Electron/macOS can ignore repeated hide calls less than a second apart.
 const DOCK_HIDE_INTERVAL_MS = 1100
 
@@ -12,7 +16,8 @@ export function createDockVisibilityController(
   onError: (error: unknown) => void
 ) {
   let enabled = true
-  let windowVisible = false
+  let windowOpen = false
+  let mainWindow: DockWindow | undefined
   let pendingShow: Promise<void> | undefined
   let lastHideAt = -Infinity
   let hideTimer: ReturnType<typeof setTimeout> | undefined
@@ -24,7 +29,7 @@ export function createDockVisibilityController(
       hideTimer = undefined
     }
 
-    if (enabled && windowVisible) {
+    if (enabled && windowOpen) {
       if (pendingShow || dock.isVisible()) return
       const request = dock.show()
       pendingShow = request
@@ -71,9 +76,21 @@ export function createDockVisibilityController(
       enabled = value
       sync()
     },
-    setWindowVisible(value: boolean): void {
-      windowVisible = value
-      sync()
+    watchWindow(window: DockWindow): void {
+      if (!dock) return
+      mainWindow = window
+      const setWindowOpen = (value: boolean): void => {
+        if (mainWindow !== window) return
+        windowOpen = value
+        sync()
+      }
+      // Native hide, minimize, and blur can occur while the main window is still open.
+      window.on('show', () => setWindowOpen(true))
+      window.on('close', () => setWindowOpen(false))
+      window.on('closed', () => {
+        setWindowOpen(false)
+        if (mainWindow === window) mainWindow = undefined
+      })
     }
   }
 }

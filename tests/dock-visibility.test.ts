@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { EventEmitter } from 'node:events'
 import { createDockVisibilityController } from '../src/main/resolve/dockVisibility'
 
 function createFixture(initiallyVisible = true) {
@@ -27,8 +28,11 @@ function createFixture(initiallyVisible = true) {
     isVisible: () => visible
   }
   const controller = createDockVisibilityController(dock, (error) => errors.push(error))
+  const window = new EventEmitter()
+  controller.watchWindow(window)
   return {
     controller,
+    window,
     dock,
     errors,
     completeShow: () => completeShow!(),
@@ -54,15 +58,40 @@ test('silent startup hides the Dock even when its setting is enabled', () => {
 
 test('closing or destroying the main window hides the Dock', () => {
   const fixture = createFixture()
-  fixture.controller.setWindowVisible(true)
+  fixture.window.emit('show')
   assert.equal(fixture.dock.isVisible(), true)
-  fixture.controller.setWindowVisible(false)
+  fixture.window.emit('close')
   assert.equal(fixture.dock.isVisible(), false)
+  const destroyed = createFixture()
+  destroyed.window.emit('show')
+  destroyed.window.emit('closed')
+  assert.equal(destroyed.dock.isVisible(), false)
+})
+
+test('blur, minimization and native hide keep the Dock visible until close', () => {
+  const fixture = createFixture()
+  fixture.window.emit('show')
+  for (const event of ['blur', 'minimize', 'hide']) {
+    fixture.window.emit(event)
+    assert.equal(fixture.dock.isVisible(), true, event)
+  }
+  assert.equal(fixture.hideCount, 0)
+  fixture.window.emit('close')
+  assert.equal(fixture.dock.isVisible(), false)
+})
+
+test('a stale window closing does not hide the current window Dock icon', () => {
+  const fixture = createFixture()
+  const newWindow = new EventEmitter()
+  fixture.controller.watchWindow(newWindow)
+  newWindow.emit('show')
+  fixture.window.emit('closed')
+  assert.equal(fixture.dock.isVisible(), true)
 })
 
 test('reopening the main window restores its Dock icon', async () => {
   const fixture = createFixture(false)
-  fixture.controller.setWindowVisible(true)
+  fixture.window.emit('show')
   assert.equal(fixture.showCount, 1)
   fixture.completeShow()
   await Promise.resolve()
@@ -72,7 +101,7 @@ test('reopening the main window restores its Dock icon', async () => {
 test('disabling the Dock setting keeps it hidden while the window opens', () => {
   const fixture = createFixture()
   fixture.controller.setEnabled(false)
-  fixture.controller.setWindowVisible(true)
+  fixture.window.emit('show')
   assert.equal(fixture.dock.isVisible(), false)
   assert.equal(fixture.showCount, 0)
 })
@@ -88,7 +117,7 @@ test('enabling the Dock setting in the background does not show an icon', () => 
 test('enabling the Dock setting with an open window restores the icon', async () => {
   const fixture = createFixture(false)
   fixture.controller.setEnabled(false)
-  fixture.controller.setWindowVisible(true)
+  fixture.window.emit('show')
   fixture.controller.setEnabled(true)
   fixture.completeShow()
   await Promise.resolve()
@@ -97,8 +126,8 @@ test('enabling the Dock setting with an open window restores the icon', async ()
 
 test('a delayed Dock show cannot leave an icon after the window closes', async () => {
   const fixture = createFixture(false)
-  fixture.controller.setWindowVisible(true)
-  fixture.controller.setWindowVisible(false)
+  fixture.window.emit('show')
+  fixture.window.emit('close')
   fixture.completeShow()
   await Promise.resolve()
   assert.equal(fixture.dock.isVisible(), false)
@@ -106,17 +135,17 @@ test('a delayed Dock show cannot leave an icon after the window closes', async (
 
 test('an unresolved show does not prevent hiding or a later window reopening', () => {
   const fixture = createFixture(false)
-  fixture.controller.setWindowVisible(true)
-  fixture.controller.setWindowVisible(false)
-  fixture.controller.setWindowVisible(true)
+  fixture.window.emit('show')
+  fixture.window.emit('close')
+  fixture.window.emit('show')
   assert.equal(fixture.showCount, 2)
 })
 
 test('a native show that appears late without resolving is hidden again', (context) => {
   context.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 })
   const fixture = createFixture(false)
-  fixture.controller.setWindowVisible(true)
-  fixture.controller.setWindowVisible(false)
+  fixture.window.emit('show')
+  fixture.window.emit('close')
   fixture.setNativeVisible(true)
   context.mock.timers.tick(1100)
   assert.equal(fixture.dock.isVisible(), false)
@@ -124,27 +153,27 @@ test('a native show that appears late without resolving is hidden again', (conte
 
 test('duplicate show and hide events do not repeat native calls', async () => {
   const fixture = createFixture(false)
-  fixture.controller.setWindowVisible(true)
-  fixture.controller.setWindowVisible(true)
+  fixture.window.emit('show')
+  fixture.window.emit('show')
   assert.equal(fixture.showCount, 1)
   fixture.completeShow()
   await Promise.resolve()
-  fixture.controller.setWindowVisible(true)
+  fixture.window.emit('show')
   assert.equal(fixture.showCount, 1)
-  fixture.controller.setWindowVisible(false)
-  fixture.controller.setWindowVisible(false)
+  fixture.window.emit('close')
+  fixture.window.emit('close')
   assert.equal(fixture.hideCount, 1)
 })
 
 test('rapid close/reopen/close respects macOS hide interval', async (context) => {
   context.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 })
   const fixture = createFixture()
-  fixture.controller.setWindowVisible(false)
+  fixture.window.emit('close')
   context.mock.timers.tick(100)
-  fixture.controller.setWindowVisible(true)
+  fixture.window.emit('show')
   fixture.completeShow()
   await Promise.resolve()
-  fixture.controller.setWindowVisible(false)
+  fixture.window.emit('close')
   assert.equal(fixture.hideCount, 1)
   context.mock.timers.tick(999)
   assert.equal(fixture.hideCount, 1)
@@ -156,12 +185,12 @@ test('rapid close/reopen/close respects macOS hide interval', async (context) =>
 test('reopening before a deferred hide cancels it', async (context) => {
   context.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 })
   const fixture = createFixture()
-  fixture.controller.setWindowVisible(false)
-  fixture.controller.setWindowVisible(true)
+  fixture.window.emit('close')
+  fixture.window.emit('show')
   fixture.completeShow()
   await Promise.resolve()
-  fixture.controller.setWindowVisible(false)
-  fixture.controller.setWindowVisible(true)
+  fixture.window.emit('close')
+  fixture.window.emit('show')
   context.mock.timers.tick(2000)
   assert.equal(fixture.dock.isVisible(), true)
   assert.equal(fixture.hideCount, 1)
@@ -169,7 +198,7 @@ test('reopening before a deferred hide cancels it', async (context) => {
 
 test('native Dock show failures are reported without an unhandled rejection', async () => {
   const fixture = createFixture(false)
-  fixture.controller.setWindowVisible(true)
+  fixture.window.emit('show')
   const error = new Error('Dock unavailable')
   fixture.failShow(error)
   await Promise.resolve()
@@ -179,6 +208,8 @@ test('native Dock show failures are reported without an unhandled rejection', as
 test('platforms without a Dock ignore visibility changes', () => {
   const controller = createDockVisibilityController(undefined, () => assert.fail())
   controller.setEnabled(true)
-  controller.setWindowVisible(true)
-  controller.setWindowVisible(false)
+  const window = new EventEmitter()
+  controller.watchWindow(window)
+  window.emit('show')
+  window.emit('close')
 })

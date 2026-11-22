@@ -92,6 +92,7 @@ interface AppConfig {
   tunCardStatus?: CardStatus
   preProxyCardStatus?: CardStatus
   postProxyCardStatus?: CardStatus
+  gatewayCardStatus?: CardStatus
   githubToken?: string
   gistSyncEnabled?: boolean
   gistEncrypted?: boolean

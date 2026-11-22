@@ -8,21 +8,16 @@ import {
   getOverrideConfig,
   getAppConfig
 } from '../config'
-import {
-  mihomoProfileWorkDir,
-  mihomoWorkConfigPath,
-  mihomoWorkDir,
-  overridePath
-} from '../utils/dirs'
+import { mihomoProfileWorkDir, mihomoWorkConfigPath, mihomoWorkDir } from '../utils/dirs'
 import { parseYaml, stringifyYaml } from '../utils/yaml'
 import { copyFile, mkdir, readdir, rename, rm, writeFile } from 'fs/promises'
 import { deepMerge } from '../utils/merge'
-import vm from 'vm'
-import { existsSync, writeFileSync } from 'fs'
+import { existsSync } from 'fs'
 import path from 'path'
 import { applyPreProxy } from './preProxy'
 import { applyPostProxy } from './postProxy'
 import { getProfileRules } from '../config/profileRules'
+import { runOverrideScript } from './run-override'
 
 let runtimeConfigStr: string,
   rawProfileStr: string,
@@ -358,7 +353,11 @@ async function overrideProfile(
     const content = await getOverride(ov, item?.ext || 'js')
     switch (item?.ext) {
       case 'js':
-        profile = await runOverrideScript(profile, content, item)
+        try {
+          profile = await runOverrideScript(profile, content, item)
+        } catch {
+          // Keep the current profile when an override fails.
+        }
         break
       case 'yaml': {
         let patch = parseYaml<Partial<MihomoConfig>>(content)
@@ -369,68 +368,6 @@ async function overrideProfile(
     }
   }
   return profile
-}
-
-async function runOverrideScript(
-  profile: MihomoConfig,
-  script: string,
-  item: OverrideItem
-): Promise<MihomoConfig> {
-  const log = (type: string, data: string, flag = 'a'): void => {
-    writeFileSync(overridePath(item.id, 'log'), `[${type}] ${data}\n`, {
-      encoding: 'utf-8',
-      flag
-    })
-  }
-  try {
-    const b64d = (str: string): string => Buffer.from(str, 'base64').toString('utf-8')
-    const b64e = (data: Buffer | string): string =>
-      (Buffer.isBuffer(data) ? data : Buffer.from(String(data))).toString('base64')
-    const ctx = {
-      console: Object.freeze({
-        log: (...args: unknown[]) => log('log', args.map(format).join(' ')),
-        info: (...args: unknown[]) => log('info', args.map(format).join(' ')),
-        error: (...args: unknown[]) => log('error', args.map(format).join(' ')),
-        debug: (...args: unknown[]) => log('debug', args.map(format).join(' '))
-      }),
-      fetch,
-      yaml: { parse: parseYaml, stringify: stringifyYaml },
-      b64d,
-      b64e,
-      Buffer
-    }
-    vm.createContext(ctx)
-    log('info', '开始执行脚本', 'w')
-    vm.runInContext(script, ctx)
-    const promise = vm.runInContext(
-      `(async () => {
-        const result = main(${JSON.stringify(profile)})
-        if (result instanceof Promise) return await result
-        return result
-      })()`,
-      ctx
-    )
-    const newProfile = await promise
-    if (typeof newProfile !== 'object') {
-      throw new Error('脚本返回值必须是对象')
-    }
-    log('info', '脚本执行成功')
-    return newProfile
-  } catch (e) {
-    log('exception', `脚本执行失败：${e}`)
-    return profile
-  }
-}
-
-function format(data: unknown): string {
-  if (data instanceof Error) {
-    return `${data.name}: ${data.message}\n${data.stack}`
-  }
-  try {
-    return JSON.stringify(data)
-  } catch {
-    return String(data)
-  }
 }
 
 export async function getRuntimeConfigStr(): Promise<string> {

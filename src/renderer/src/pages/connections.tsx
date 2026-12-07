@@ -18,7 +18,12 @@ import ConnectionSettingDrawer from '@renderer/components/connections/connection
 import ConnectionGroupHeader from '@renderer/components/connections/connection-group-header'
 import {
   buildConnectionGroups,
-  type ConnectionGroup
+  isGroupMetricSort,
+  sortConnections,
+  type ConnectionDirection,
+  type ConnectionGroup,
+  type ConnectionGroupSort,
+  type ConnectionOrderBy
 } from '@renderer/components/connections/connection-groups'
 import { CgClose, CgTrash } from 'react-icons/cg'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
@@ -60,6 +65,16 @@ const Connections: React.FC = () => {
     connectionGroupSort = 'name',
     connectionGroupDirection = 'asc'
   } = appConfig || {}
+  const grouped = connectionGroupByProcess
+  const activeDirection: ConnectionDirection = grouped
+    ? connectionGroupDirection
+    : connectionDirection
+  const innerOrderBy: ConnectionOrderBy =
+    grouped && isGroupMetricSort(connectionGroupSort) ? connectionGroupSort : connectionOrderBy
+  const innerDirection: ConnectionDirection =
+    grouped && isGroupMetricSort(connectionGroupSort)
+      ? connectionGroupDirection
+      : connectionDirection
   const [connectionsInfo, setConnectionsInfo] = useState<ControllerConnections>()
   const [allConnections, setAllConnections] =
     useState<ControllerConnectionDetail[]>(cachedConnections)
@@ -145,64 +160,27 @@ const Connections: React.FC = () => {
 
     return nextValue.slice(filter.length)
   }, [filter, filterCursor, filterSuggestions, isFilterFocused])
+  const flatSortAppNames =
+    displayAppName && innerOrderBy === 'process' ? appNameCache : undefined
+  const groupSortAppNames =
+    displayAppName && connectionGroupSort === 'name' ? appNameCache : undefined
+
   const filteredConnections = useMemo(() => {
     const connections = tab === 'active' ? activeConnections : closedConnections
-
-    let filtered = connections
-    if (filter !== '') {
-      filtered = connections.filter((connection) => compiledFilter.matches(connection))
-    }
-
-    if (connectionOrderBy) {
-      const dir = connectionDirection === 'asc' ? 1 : -1
-      let comparator: (a: ControllerConnectionDetail, b: ControllerConnectionDetail) => number
-      switch (connectionOrderBy) {
-        case 'time':
-          comparator = (a, b) => (Date.parse(b.start) - Date.parse(a.start)) * dir
-          break
-        case 'upload':
-          comparator = (a, b) => (a.upload - b.upload) * dir
-          break
-        case 'download':
-          comparator = (a, b) => (a.download - b.download) * dir
-          break
-        case 'uploadSpeed':
-          comparator = (a, b) => ((a.uploadSpeed || 0) - (b.uploadSpeed || 0)) * dir
-          break
-        case 'downloadSpeed':
-          comparator = (a, b) => ((a.downloadSpeed || 0) - (b.downloadSpeed || 0)) * dir
-          break
-        case 'process':
-          comparator = (a, b) =>
-            (
-              deviceNames.get(deviceAddressKey(a.metadata.sourceIP || '')) ||
-              a.metadata.process ||
-              ''
-            ).localeCompare(
-              deviceNames.get(deviceAddressKey(b.metadata.sourceIP || '')) ||
-                b.metadata.process ||
-                ''
-            ) * dir
-          break
-        default:
-          return filtered
-      }
-      filtered = [...filtered].sort(comparator)
-    }
-
-    return filtered
+    const filtered =
+      filter === '' ? connections : connections.filter((connection) => compiledFilter.matches(connection))
+    return sortConnections(filtered, innerOrderBy, innerDirection, deviceNames, flatSortAppNames)
   }, [
     activeConnections,
     closedConnections,
     filter,
     compiledFilter,
     deviceNames,
-    connectionDirection,
-    connectionOrderBy,
+    innerDirection,
+    innerOrderBy,
+    flatSortAppNames,
     tab
   ])
-
-  const grouped = connectionGroupByProcess
 
   const connectionGroups = useMemo<ConnectionGroup[]>(() => {
     if (!grouped) return []
@@ -210,9 +188,17 @@ const Connections: React.FC = () => {
       filteredConnections,
       connectionGroupSort,
       connectionGroupDirection === 'asc',
-      deviceNames
+      deviceNames,
+      groupSortAppNames
     )
-  }, [grouped, filteredConnections, connectionGroupSort, connectionGroupDirection, deviceNames])
+  }, [
+    grouped,
+    filteredConnections,
+    connectionGroupSort,
+    connectionGroupDirection,
+    deviceNames,
+    groupSortAppNames
+  ])
 
   const { groupCounts, flatMembers, flatMemberLocalIndex } = useMemo(() => {
     const counts: number[] = []
@@ -602,19 +588,31 @@ const Connections: React.FC = () => {
 
   const handleOrderByChange = useCallback(
     async (v: unknown) => {
-      await patchAppConfig({
-        connectionOrderBy: v as
-          'time' | 'upload' | 'download' | 'uploadSpeed' | 'downloadSpeed' | 'process'
-      })
+      if (Array.isArray(v) || v == null) return
+      if (grouped) {
+        const next = String(v) as ConnectionGroupSort
+        if (next === connectionGroupSort) return
+        await patchAppConfig({ connectionGroupSort: next })
+      } else {
+        const next = String(v) as ConnectionOrderBy
+        if (next === connectionOrderBy) return
+        await patchAppConfig({ connectionOrderBy: next })
+      }
     },
-    [patchAppConfig]
+    [grouped, connectionGroupSort, connectionOrderBy, patchAppConfig]
   )
 
   const handleDirectionToggle = useCallback(async () => {
-    await patchAppConfig({
-      connectionDirection: connectionDirection === 'asc' ? 'desc' : 'asc'
-    })
-  }, [connectionDirection, patchAppConfig])
+    if (grouped) {
+      await patchAppConfig({
+        connectionGroupDirection: connectionGroupDirection === 'asc' ? 'desc' : 'asc'
+      })
+    } else {
+      await patchAppConfig({
+        connectionDirection: connectionDirection === 'asc' ? 'desc' : 'asc'
+      })
+    }
+  }, [grouped, connectionGroupDirection, connectionDirection, patchAppConfig])
 
   const syncFilterCursor = useCallback((fallback?: number) => {
     const nextCursor = filterInputRef.current?.selectionStart ?? fallback ?? 0
@@ -796,30 +794,24 @@ const Connections: React.FC = () => {
     ]
   )
 
-  const flatMembersRef = useRef(flatMembers)
-  flatMembersRef.current = flatMembers
-  const flatMemberLocalIndexRef = useRef(flatMemberLocalIndex)
-  flatMemberLocalIndexRef.current = flatMemberLocalIndex
+  interface GroupedVirtuosoContext {
+    connectionGroups: ConnectionGroup[]
+    flatMembers: ControllerConnectionDetail[]
+    flatMemberLocalIndex: number[]
+    expandedGroups: Set<string>
+    selected: ControllerConnectionDetail | undefined
+    iconMap: Record<string, string>
+    appNameCache: Record<string, string>
+    displayIcon: boolean
+    displayAppName: boolean
+    findProcessMode: string
+    tab: string
+  }
+
   const connectionGroupsRef = useRef(connectionGroups)
   connectionGroupsRef.current = connectionGroups
-  const expandedGroupsRef = useRef(expandedGroups)
-  expandedGroupsRef.current = expandedGroups
-  const selectedRef = useRef(selected)
-  selectedRef.current = selected
-  const iconMapRefStable = useRef(iconMap)
-  iconMapRefStable.current = iconMap
-  const appNameCacheRefStable = useRef(appNameCache)
-  appNameCacheRefStable.current = appNameCache
   const closeConnectionRef = useRef(closeConnection)
   closeConnectionRef.current = closeConnection
-  const displayIconRef = useRef(displayIcon)
-  displayIconRef.current = displayIcon
-  const displayAppNameRef = useRef(displayAppName)
-  displayAppNameRef.current = displayAppName
-  const findProcessModeRef = useRef(findProcessMode)
-  findProcessModeRef.current = findProcessMode
-  const tabRef = useRef(tab)
-  tabRef.current = tab
 
   const toggleGroupRef = useRef(toggleGroup)
   toggleGroupRef.current = toggleGroup
@@ -832,42 +824,78 @@ const Connections: React.FC = () => {
     closeGroupRef.current(key)
   }, [])
 
-  const renderGroupMember = useCallback((i: number) => {
-    const connection = flatMembersRef.current[i]
-    if (!connection) return <div style={{ minHeight: 80 }} />
-    const path = connection.metadata.processPath || ''
-    const displayName =
-      displayAppNameRef.current && path ? appNameCacheRefStable.current[path] : undefined
-    const localIndex = flatMemberLocalIndexRef.current[i] ?? 0
+  const groupedVirtuosoContext = useMemo<GroupedVirtuosoContext>(
+    () => ({
+      connectionGroups,
+      flatMembers,
+      flatMemberLocalIndex,
+      expandedGroups,
+      selected,
+      iconMap,
+      appNameCache,
+      displayIcon,
+      displayAppName,
+      findProcessMode,
+      tab
+    }),
+    [
+      connectionGroups,
+      flatMembers,
+      flatMemberLocalIndex,
+      expandedGroups,
+      selected,
+      iconMap,
+      appNameCache,
+      displayIcon,
+      displayAppName,
+      findProcessMode,
+      tab
+    ]
+  )
 
-    return (
-      <div className="pl-6" style={{ animation: 'proxy-row-in 0.15s ease both' }}>
-        <ConnectionItem
-          setSelected={setSelected}
-          setIsDetailModalOpen={setIsDetailModalOpen}
-          selected={selectedRef.current}
-          iconUrl=""
-          displayIcon={false}
-          displayName={displayName}
-          hideProcess
-          close={closeConnectionRef.current}
-          index={localIndex}
-          key={connection.id}
-          info={connection}
-        />
-      </div>
-    )
-  }, [])
+  const renderGroupMember = useCallback(
+    (
+      i: number,
+      _groupIndex: number,
+      _data: ControllerConnectionDetail | undefined,
+      ctx: GroupedVirtuosoContext
+    ) => {
+      const connection = ctx.flatMembers[i]
+      if (!connection) return <div style={{ minHeight: 80 }} />
+      const path = connection.metadata.processPath || ''
+      const displayName =
+        ctx.displayAppName && path ? ctx.appNameCache[path] : undefined
+      const localIndex = ctx.flatMemberLocalIndex[i] ?? 0
+
+      return (
+        <div className="pl-6" style={{ animation: 'proxy-row-in 0.15s ease both' }}>
+          <ConnectionItem
+            setSelected={setSelected}
+            setIsDetailModalOpen={setIsDetailModalOpen}
+            selected={ctx.selected}
+            iconUrl=""
+            displayIcon={false}
+            displayName={displayName}
+            hideProcess
+            close={closeConnectionRef.current}
+            index={localIndex}
+            key={connection.id}
+            info={connection}
+          />
+        </div>
+      )
+    },
+    []
+  )
 
   const renderGroupHeader = useCallback(
-    (index: number) => {
-      const group = connectionGroupsRef.current[index]
+    (index: number, ctx: GroupedVirtuosoContext) => {
+      const group = ctx.connectionGroups[index]
       if (!group) return <div>Never See This</div>
       const path = group.processPath || ''
-      const showIcon = displayIconRef.current && findProcessModeRef.current !== 'off'
-      const iconUrl = (showIcon && iconMapRefStable.current[path]) || ''
-      const displayName =
-        displayAppNameRef.current && path ? appNameCacheRefStable.current[path] : undefined
+      const showIcon = ctx.displayIcon && ctx.findProcessMode !== 'off'
+      const iconUrl = (showIcon && ctx.iconMap[path]) || ''
+      const displayName = ctx.displayAppName && path ? ctx.appNameCache[path] : undefined
 
       return (
         <ConnectionGroupHeader
@@ -878,9 +906,9 @@ const Connections: React.FC = () => {
           download={group.download}
           uploadSpeed={group.uploadSpeed}
           downloadSpeed={group.downloadSpeed}
-          expanded={expandedGroupsRef.current.has(group.key)}
-          isLast={index === connectionGroupsRef.current.length - 1}
-          isClosed={tabRef.current === 'closed'}
+          expanded={ctx.expandedGroups.has(group.key)}
+          isLast={index === ctx.connectionGroups.length - 1}
+          isClosed={ctx.tab === 'closed'}
           displayIcon={showIcon}
           iconUrl={iconUrl}
           displayName={displayName}
@@ -1116,10 +1144,11 @@ const Connections: React.FC = () => {
           </Tooltip>
 
           <Select
+            key={grouped ? 'group-sort' : 'flat-sort'}
             aria-label="排序字段"
             className={['w-34 min-w-24 shrink-0'].filter(Boolean).join(' ')}
             data-size="sm"
-            value={connectionOrderBy ?? null}
+            value={grouped ? connectionGroupSort : (connectionOrderBy ?? null)}
             onChange={handleOrderByChange}
           >
             <Select.Trigger className="data-[hover=true]:bg-default-200">
@@ -1128,43 +1157,74 @@ const Connections: React.FC = () => {
             </Select.Trigger>
             <Select.Popover placement="bottom" shouldFlip containerPadding={56}>
               <ListBox>
-                <ListBox.Item key="upload" id="upload" textValue="上传量">
-                  上传量
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-                <ListBox.Item key="download" id="download" textValue="下载量">
-                  下载量
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-                <ListBox.Item key="uploadSpeed" id="uploadSpeed" textValue="上传速度">
-                  上传速度
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-                <ListBox.Item key="downloadSpeed" id="downloadSpeed" textValue="下载速度">
-                  下载速度
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-                <ListBox.Item key="time" id="time" textValue="时间">
-                  时间
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-                <ListBox.Item key="process" id="process" textValue="进程名称">
-                  进程名称
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
+                {grouped ? (
+                  <>
+                    <ListBox.Item key="name" id="name" textValue="名称">
+                      名称
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                    <ListBox.Item key="count" id="count" textValue="连接数">
+                      连接数
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                    <ListBox.Item key="upload" id="upload" textValue="上传量">
+                      上传量
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                    <ListBox.Item key="download" id="download" textValue="下载量">
+                      下载量
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                    <ListBox.Item key="uploadSpeed" id="uploadSpeed" textValue="上传速度">
+                      上传速度
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                    <ListBox.Item key="downloadSpeed" id="downloadSpeed" textValue="下载速度">
+                      下载速度
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                  </>
+                ) : (
+                  <>
+                    <ListBox.Item key="upload" id="upload" textValue="上传量">
+                      上传量
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                    <ListBox.Item key="download" id="download" textValue="下载量">
+                      下载量
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                    <ListBox.Item key="uploadSpeed" id="uploadSpeed" textValue="上传速度">
+                      上传速度
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                    <ListBox.Item key="downloadSpeed" id="downloadSpeed" textValue="下载速度">
+                      下载速度
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                    <ListBox.Item key="time" id="time" textValue="时间">
+                      时间
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                    <ListBox.Item key="process" id="process" textValue="进程名称">
+                      进程名称
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                  </>
+                )}
               </ListBox>
             </Select.Popover>
           </Select>
           <Button
             size="sm"
             isIconOnly
-            aria-label={connectionDirection === 'asc' ? '升序' : '降序'}
+            aria-label={activeDirection === 'asc' ? '升序' : '降序'}
             onPress={handleDirectionToggle}
             variant="primary"
             data-color="default"
             className="bg-content2"
           >
-            {connectionDirection === 'asc' ? (
+            {activeDirection === 'asc' ? (
               <HiSortAscending className="text-lg" />
             ) : (
               <HiSortDescending className="text-lg" />
@@ -1178,6 +1238,7 @@ const Connections: React.FC = () => {
           connectionGroups.length > 0 ? (
             <GroupedVirtuoso
               key="connections-grouped"
+              context={groupedVirtuosoContext}
               groupCounts={groupCounts}
               groupContent={renderGroupHeader}
               itemContent={renderGroupMember}

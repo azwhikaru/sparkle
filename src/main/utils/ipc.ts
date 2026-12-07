@@ -67,6 +67,7 @@ import {
   setOutboundMode,
   startNetworkDetection,
   stopCore,
+  syncPostProxySelection,
   updateProfileRules,
   updateProxySettings
 } from '../core/manager'
@@ -282,10 +283,24 @@ export function registerIpcMainHandlers(): void {
   handle('mihomoUpdateRuleProviders', (_e, name) =>
     ipcErrorWrapper(mihomoUpdateRuleProviders)(name)
   )
-  handle('mihomoChangeProxy', (_e, group, proxy) =>
-    ipcErrorWrapper(mihomoChangeProxy)(group, proxy)
+  handle('mihomoChangeProxy', async (_e, group, proxy) =>
+    ipcErrorWrapper(async (targetGroup: string, targetProxy: string) => {
+      const result = await mihomoChangeProxy(targetGroup, targetProxy)
+      await syncPostProxySelection().catch((error) =>
+        appendAppLog(`[IPC]: Post-proxy selection sync failed, ${error}\n`).catch(() => {})
+      )
+      return result
+    })(group, proxy)
   )
-  handle('mihomoUnfixedProxy', (_e, group) => ipcErrorWrapper(mihomoUnfixedProxy)(group))
+  handle('mihomoUnfixedProxy', async (_e, group) =>
+    ipcErrorWrapper(async (targetGroup: string) => {
+      const result = await mihomoUnfixedProxy(targetGroup)
+      await syncPostProxySelection().catch((error) =>
+        appendAppLog(`[IPC]: Post-proxy selection sync failed, ${error}\n`).catch(() => {})
+      )
+      return result
+    })(group)
+  )
   handle('mihomoUpgradeGeo', ipcErrorWrapper(mihomoUpgradeGeo))
   handle('mihomoUpgradeUI', ipcErrorWrapper(mihomoUpgradeUI))
   if (!systemCoreOnlyBuild) {

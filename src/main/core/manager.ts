@@ -29,6 +29,7 @@ import {
   patchMihomoConfig,
   getAxios,
   mihomoChangeProxy,
+  mihomoCloseConnections,
   reloadMihomoProfile,
   MihomoReloadError
 } from './mihomoApi'
@@ -389,6 +390,9 @@ export function startCore(detached = false): Promise<Promise<void>[]> {
       const promises = await startCoreInternal(detached)
       if (!detached) {
         await Promise.all(promises)
+        await syncPostProxySelectionInternal().catch((error) =>
+          appendAppLog(`[Manager]: Post-proxy selection sync failed, ${error}\n`).catch(() => {})
+        )
         scheduleGistUpload()
       }
       return promises
@@ -921,9 +925,13 @@ async function restartCoreInternal(throwOnError: boolean): Promise<void> {
   let restarted = false
   try {
     clearTailscaleAuthNotifications()
-    const candidate = await validateProfile(await prepareProfile())
+    const selectedGroups = await readLiveGroupSelections()
+    const candidate = await validateProfile(await prepareProfile({ selectedGroups }))
     restarted = true
     await restartWithProfile(candidate)
+    await syncPostProxySelectionInternal().catch((error) =>
+      appendAppLog(`[Manager]: Post-proxy selection sync failed, ${error}\n`).catch(() => {})
+    )
     scheduleGistUpload()
   } catch (e) {
     emitWebhook('lifecycle', 'core.failed', { reason: 'restart_failed' }, 'failure')
@@ -1024,6 +1032,60 @@ function canReload(previous: PreparedProfile, candidate: PreparedProfile): boole
   )
 }
 
+async function readLiveGroupSelections(): Promise<Record<string, string> | undefined> {
+  if (!isCoreRunning()) return undefined
+  try {
+    const { proxies } = await (await getAxios()).get<never, ControllerProxies>('/proxies')
+    const selections: Record<string, string> = {}
+    for (const [name, item] of Object.entries(proxies)) {
+      if (item && 'now' in item && typeof item.now === 'string' && item.now.length > 0) {
+        selections[name] = item.now
+      }
+    }
+    return selections
+  } catch {
+    return undefined
+  }
+}
+
+function remapSelectionsToDirect(
+  selections: Record<string, string> | undefined,
+  previousMember: string | undefined,
+  nextPreDirect: boolean
+): Record<string, string> | undefined {
+  if (!selections || !previousMember || nextPreDirect) return selections
+  return Object.fromEntries(
+    Object.entries(selections).map(([group, member]) => [
+      group,
+      member === previousMember ? 'DIRECT' : member
+    ])
+  )
+}
+
+async function syncPostProxySelectionInternal(): Promise<void> {
+  const active = getActiveProfile()
+  if (
+    !active ||
+    !isCoreRunning() ||
+    !active.appConfig.postProxy?.enable ||
+    active.appConfig.postProxy.proxyDirect
+  ) {
+    return
+  }
+  const selectedGroups = await readLiveGroupSelections()
+  if (!selectedGroups) return
+  const candidate = await prepareProfile({ selectedGroups })
+  if (candidate.yaml === active.yaml) return
+  await applyPreparedProfile(candidate, async () => {})
+  if (active.appConfig.autoCloseConnection) {
+    await mihomoCloseConnections().catch(() => {})
+  }
+}
+
+export function syncPostProxySelection(): Promise<void> {
+  return enqueueCoreOperation(() => syncPostProxySelectionInternal())
+}
+
 interface GroupSelectionChange {
   group: string
   before: string
@@ -1034,34 +1096,72 @@ async function directSelectionChanges(
   previous: PreparedProfile,
   candidate: PreparedProfile
 ): Promise<GroupSelectionChange[]> {
-  if (previous.directProxy === candidate.directProxy) return []
-  const previousMember = previous.directProxy ?? 'DIRECT'
-  const candidateMember = candidate.directProxy ?? 'DIRECT'
-  const previousGroups = new Set(
-    (previous.profile['proxy-groups'] ?? [])
-      .filter(
-        (group) =>
-          group.type === 'select' &&
-          Array.isArray(group.proxies) &&
-          group.proxies.includes(previousMember)
+  const changes: GroupSelectionChange[] = []
+  let eligibleGroups: MihomoProxyGroup[] = []
+  if (previous.directGroupMember !== candidate.directGroupMember) {
+    const previousMember = previous.directGroupMember ?? 'DIRECT'
+    const candidateMember = candidate.directGroupMember ?? 'DIRECT'
+    const previousGroups = new Set(
+      (previous.profile['proxy-groups'] ?? [])
+        .filter(
+          (group) =>
+            group.name !== 'GLOBAL' &&
+            group.type === 'select' &&
+            Array.isArray(group.proxies) &&
+            group.proxies.includes(previousMember)
+        )
+        .map(({ name }) => name)
+    )
+    eligibleGroups = (candidate.profile['proxy-groups'] ?? []).filter(
+      (group) =>
+        group.name !== 'GLOBAL' &&
+        group.type === 'select' &&
+        previousGroups.has(group.name) &&
+        Array.isArray(group.proxies) &&
+        group.proxies.includes(candidateMember)
+    )
+  }
+
+  let checkGlobal = false
+  if (previous.globalGroupMember !== candidate.globalGroupMember) {
+    const candidateGlobalMember = candidate.globalGroupMember ?? 'DIRECT'
+    const candidateGlobalGroup = (candidate.profile['proxy-groups'] ?? []).find(
+      (group) => group.name === 'GLOBAL'
+    )
+    checkGlobal =
+      (!candidateGlobalGroup && candidateGlobalMember === 'DIRECT') ||
+      Boolean(
+        candidateGlobalGroup &&
+          candidateGlobalGroup.type === 'select' &&
+          Array.isArray(candidateGlobalGroup.proxies) &&
+          candidateGlobalGroup.proxies.includes(candidateGlobalMember)
       )
-      .map(({ name }) => name)
-  )
-  const affected = (candidate.profile['proxy-groups'] ?? []).filter(
-    (group) =>
-      group.name !== 'GLOBAL' &&
-      group.type === 'select' &&
-      previousGroups.has(group.name) &&
-      Array.isArray(group.proxies) &&
-      group.proxies.includes(candidateMember)
-  )
-  if (affected.length === 0) return []
+  }
+
+  if (eligibleGroups.length === 0 && !checkGlobal) return changes
   const { proxies } = await (await getAxios()).get<never, ControllerProxies>('/proxies')
-  return affected.flatMap(({ name }) => {
-    const group = proxies[name]
-    if (!group || !('now' in group) || group.now !== previousMember) return []
-    return [{ group: name, before: previousMember, after: candidateMember }]
-  })
+
+  if (eligibleGroups.length > 0) {
+    const previousMember = previous.directGroupMember ?? 'DIRECT'
+    const candidateMember = candidate.directGroupMember ?? 'DIRECT'
+    for (const { name } of eligibleGroups) {
+      const group = proxies[name]
+      if (group && 'now' in group && group.now === previousMember) {
+        changes.push({ group: name, before: previousMember, after: candidateMember })
+      }
+    }
+  }
+
+  if (checkGlobal) {
+    const previousGlobalMember = previous.globalGroupMember ?? 'DIRECT'
+    const candidateGlobalMember = candidate.globalGroupMember ?? 'DIRECT'
+    const globalGroup = proxies['GLOBAL']
+    if (globalGroup && 'now' in globalGroup && globalGroup.now === previousGlobalMember) {
+      changes.push({ group: 'GLOBAL', before: previousGlobalMember, after: candidateGlobalMember })
+    }
+  }
+
+  return changes
 }
 
 async function applyGroupSelections(
@@ -1151,12 +1251,28 @@ export function updateProxySettings(patch: ProxySettingsPatch): Promise<AppConfi
     const postChanged =
       (current.postProxy?.enable || next.postProxy?.enable) &&
       !isDeepStrictEqual(current.postProxy, next.postProxy)
-    const result =
-      preChanged || postChanged
-        ? await applyPreparedProfile(await prepareProfile({ appConfig: next }), () =>
-            persistProxySettings(patch)
-          )
-        : await persistProxySettings(patch)
+    let result: AppConfig
+    if (preChanged || postChanged) {
+      const previous = getActiveProfile()
+      const liveSelections =
+        next.postProxy?.enable && !next.postProxy.proxyDirect
+          ? await readLiveGroupSelections()
+          : undefined
+      const selectedGroups = remapSelectionsToDirect(
+        liveSelections,
+        previous?.directGroupMember,
+        Boolean(next.preProxy?.enable && next.preProxy.proxyDirect)
+      )
+      result = await applyPreparedProfile(
+        await prepareProfile({ appConfig: next, selectedGroups }),
+        () => persistProxySettings(patch)
+      )
+    } else {
+      result = await persistProxySettings(patch)
+    }
+    if ((preChanged || postChanged) && next.autoCloseConnection && isCoreRunning()) {
+      await mihomoCloseConnections().catch(() => {})
+    }
     mainWindow?.webContents.send('appConfigUpdated')
     return result
   })
@@ -1170,14 +1286,24 @@ export function setOutboundMode(mode: OutboundMode): Promise<void> {
     if (!previous || !isCoreRunning() || previous.mode === mode) {
       await persist()
     } else {
+      const preProxyModeChanged = Boolean(
+        previous.appConfig.preProxy?.enable &&
+          !previous.appConfig.preProxy.proxyGlobal &&
+          (mode === 'global' || previous.mode === 'global')
+      )
       const structural = Boolean(
-        previous.directProxy && (mode === 'direct' || previous.mode === 'direct')
+        preProxyModeChanged ||
+          (previous.directProxy && (mode === 'direct' || previous.mode === 'direct')) ||
+          (previous.globalProxy && (mode === 'global' || previous.mode === 'global'))
       )
       const controlled = await getControledMihomoConfig()
-      const candidate =
-        structural && !isDeepStrictEqual(controlled, previous.controlledConfig)
-          ? await prepareProfile({ mode })
-          : withProfileMode(previous, mode)
+      const needsPrepare =
+        preProxyModeChanged ||
+        (structural && !isDeepStrictEqual(controlled, previous.controlledConfig))
+      const selectedGroups = needsPrepare ? await readLiveGroupSelections() : undefined
+      const candidate = needsPrepare
+        ? await prepareProfile({ mode, selectedGroups })
+        : withProfileMode(previous, mode)
       await applyPreparedProfile(candidate, persist, !structural)
     }
     mainWindow?.webContents.send('controledMihomoConfigUpdated')
@@ -1194,8 +1320,10 @@ export function updateProfileRules(editor: RuleEditorState, rules: string[]): Pr
     if (!Array.isArray(rules) || rules.some((rule) => typeof rule !== 'string')) {
       throw new Error('规则必须是字符串列表')
     }
+    const selectedGroups = await readLiveGroupSelections()
     const candidate = await prepareProfile({
-      ruleEdits: { current: active.current, edits: { base: active.baseRules, rules } }
+      ruleEdits: { current: active.current, edits: { base: active.baseRules, rules } },
+      selectedGroups
     })
     return applyPreparedProfile(candidate, async (applied) => {
       await setProfileRules(applied.current, { base: applied.baseRules, rules: applied.rules })

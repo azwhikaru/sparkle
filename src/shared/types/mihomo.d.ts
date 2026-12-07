@@ -48,9 +48,25 @@ interface MihomoConfig {
   dns: MihomoDNSConfig
   sniffer: MihomoSnifferConfig
   profile: MihomoProfileConfig
-  'rule-providers'?: Record<string, unknown>
+  'rule-providers'?: Record<string, MihomoRuleProvider>
   'sub-rules'?: Record<string, string[]>
   'proxy-providers'?: Record<string, MihomoProxyProvider>
+  ntp?: {
+    enable?: boolean
+    'dialer-proxy'?: string
+    [key: string]: unknown
+  }
+  listeners?: Array<{
+    proxy?: string
+    rule?: string
+    [key: string]: unknown
+  }>
+  tunnels?: Array<string | { proxy?: string; [key: string]: unknown }>
+}
+
+interface MihomoRuleProvider extends Record<string, unknown> {
+  type?: string
+  proxy?: string
 }
 
 interface MihomoProxy extends Record<string, unknown> {

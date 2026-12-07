@@ -4,7 +4,7 @@ import { mainWindow } from '..'
 import WebSocket from 'ws'
 import { customTrayWindow, tray } from '../resolve/tray'
 import { calcTraffic } from '../utils/calc'
-import { getRuntimeConfig } from './factory'
+import { getActiveProfile, getRuntimeConfig } from './factory'
 import { floatingWindow } from '../resolve/floatingWindow'
 import { mihomoIpcPath, serviceIpcPath } from '../utils/dirs'
 import { publishMihomoLog } from '../utils/log'
@@ -242,6 +242,7 @@ export const mihomoGroups = async (): Promise<ControllerMixedGroup[]> => {
   const { mode = 'rule' } = await getControledMihomoConfig()
   if (mode === 'direct') return []
   const [proxies, runtime] = await Promise.all([mihomoProxies(), getRuntimeConfig()])
+  const postProxyNames = new Set(getActiveProfile()?.postProxyNames ?? [])
   const rawGroups: { group: ControllerGroupDetail & { testUrl?: string }; providers: string[] }[] =
     []
 
@@ -263,16 +264,18 @@ export const mihomoGroups = async (): Promise<ControllerMixedGroup[]> => {
   const providerNames = new Set<string>()
   let fallbackToAllProviders = false
   rawGroups.forEach(({ group, providers }) => {
-    group.all.forEach((name) => {
-      if (!proxies.proxies[name]) {
-        missingProxyNames.add(name)
-        if (providers.length > 0) {
-          providers.forEach((provider) => providerNames.add(provider))
-        } else {
-          fallbackToAllProviders = true
+    group.all
+      .filter((name) => !postProxyNames.has(name))
+      .forEach((name) => {
+        if (!proxies.proxies[name]) {
+          missingProxyNames.add(name)
+          if (providers.length > 0) {
+            providers.forEach((provider) => providerNames.add(provider))
+          } else {
+            fallbackToAllProviders = true
+          }
         }
-      }
-    })
+      })
   })
 
   const providerProxies = await resolveProviderProxies(
@@ -283,6 +286,7 @@ export const mihomoGroups = async (): Promise<ControllerMixedGroup[]> => {
   const groups: ControllerMixedGroup[] = []
   rawGroups.forEach(({ group }) => {
     const newAll = group.all
+      .filter((name) => !postProxyNames.has(name))
       .map((name) => proxies.proxies[name] || providerProxies[name])
       .filter((proxy): proxy is ControllerProxiesDetail | ControllerGroupDetail => Boolean(proxy))
     groups.push({ ...group, all: newAll })

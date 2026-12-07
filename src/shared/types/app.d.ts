@@ -30,11 +30,14 @@ interface ISysProxyConfig {
 interface IPreProxyConfig {
   enable: boolean
   proxyDirect?: boolean
+  proxyGlobal?: boolean
   node: Record<string, unknown>
 }
 
 interface IPostProxyConfig {
   enable: boolean
+  proxyDirect?: boolean
+  proxyGlobal?: boolean
   node: Record<string, unknown>
 }
 

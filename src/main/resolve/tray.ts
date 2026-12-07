@@ -30,7 +30,12 @@ import {
 } from 'electron'
 import { dataDir, logDir, mihomoCoreDir, mihomoWorkDir } from '../utils/dirs'
 import { triggerSysProxy } from '../sys/sysproxy'
-import { quitWithoutCore, restartCore, setOutboundMode } from '../core/manager'
+import {
+  quitWithoutCore,
+  restartCore,
+  setOutboundMode,
+  syncPostProxySelection
+} from '../core/manager'
 import { showNotification } from '../utils/notification'
 import { floatingWindow, triggerFloatingWindow } from './floatingWindow'
 import { is } from '@electron-toolkit/utils'
@@ -275,6 +280,7 @@ export const buildContextMenu = async (): Promise<Menu> => {
                 checked: proxy.name === group.now,
                 click: async (): Promise<void> => {
                   await mihomoChangeProxy(group.name, proxy.name)
+                  await syncPostProxySelection().catch(() => {})
                   if (autoCloseConnection) {
                     await mihomoCloseConnections()
                   }

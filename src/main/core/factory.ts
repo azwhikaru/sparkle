@@ -13,11 +13,15 @@ import { deepMerge } from '../utils/merge'
 import { existsSync } from 'fs'
 import { randomUUID } from 'node:crypto'
 import path from 'path'
-import { applyPreProxy } from './preProxy'
-import { applyPostProxy } from './postProxy'
+import { applyPreProxy, findPreProxySkippedProviders } from './preProxy'
+import { applyPostProxyPlan } from './postProxy'
 import { getProfileRules, setProfileRules } from '../config/profileRules'
 import { applyProfileRuleEdits, equalRules, type ProfileRuleEdits } from './profile-rule-edits'
-import { setProfileMode } from './proxy-routing'
+import {
+  extractNodeServerDomains,
+  hardenDnsForProxyChain,
+  setProfileMode
+} from './proxy-routing'
 import { runOverrideScript } from './run-override'
 import { appendAppLog } from '../utils/log'
 
@@ -30,6 +34,10 @@ export interface PreparedProfile {
   profile: MihomoConfig
   mode: OutboundMode
   directProxy: string | undefined
+  globalProxy: string | undefined
+  directGroupMember: string | undefined
+  globalGroupMember: string | undefined
+  postProxyNames: string[]
   generatedProxyNames: string[]
   baseRules: string[]
   rules: string[]
@@ -44,6 +52,7 @@ interface PrepareProfileOptions {
   appConfig?: AppConfig
   mode?: OutboundMode
   ruleEdits?: { current: string | undefined; edits: ProfileRuleEdits }
+  selectedGroups?: Readonly<Record<string, string>>
 }
 
 let activeProfile: PreparedProfile | undefined
@@ -98,14 +107,41 @@ export async function prepareProfile(
 
   const profile = deepMerge(structuredClone(currentProfile), configToMerge)
 
-  const preProxyName = applyPreProxy(profile, preProxy)
-  const postProxyNames = applyPostProxy(profile, postProxy, preProxyName)
-  const generatedProxyNames = preProxyName ? [preProxyName, ...postProxyNames] : postProxyNames
   const mode = profile.mode ?? 'rule'
-  const directProxy = preProxy?.proxyDirect ? preProxyName : undefined
+  const effectivePreProxy =
+    preProxy?.enable && (mode !== 'global' || preProxy.proxyGlobal) ? preProxy : undefined
+  const preProxyName = applyPreProxy(profile, effectivePreProxy)
+  if (preProxyName) {
+    const skippedProviders = findPreProxySkippedProviders(profile)
+    if (skippedProviders.length > 0) {
+      void appendAppLog(
+        `[PreProxy]: Skipped override.dialer-proxy for provider(s) with override-expr: ${skippedProviders.join(', ')}\n`
+      ).catch(() => {})
+    }
+  }
+  const preProxyCapturesDirect = Boolean(preProxyName && effectivePreProxy?.proxyDirect)
+  const postProxyResult = applyPostProxyPlan(profile, postProxy, {
+    preProxy: preProxyName,
+    preProxyDirect: preProxyCapturesDirect,
+    selectedGroups: options.selectedGroups
+  })
+  const postProxyNames = postProxyResult.landingNames
+  const generatedProxyNames = preProxyName ? [preProxyName, ...postProxyNames] : postProxyNames
+  const directProxy = postProxyResult.directProxy ?? (preProxyCapturesDirect ? preProxyName : undefined)
+  const globalProxy = postProxyResult.globalProxy
+  const directGroupMember = preProxyCapturesDirect ? preProxyName : undefined
+  const globalGroupMember = preProxyName && effectivePreProxy?.proxyGlobal ? preProxyName : undefined
   if (directProxy)
     profile.rules = [...(profile.rules ?? []), `MATCH,${directProxy}`, 'MATCH,REJECT']
-  setProfileMode(profile, mode, directProxy)
+  setProfileMode(profile, mode, directProxy, undefined, globalProxy)
+
+  hardenDnsForProxyChain(profile, {
+    hasProxyChain: Boolean(preProxyName || postProxyNames.length > 0),
+    hasDomainServer:
+      extractNodeServerDomains(effectivePreProxy?.node).length > 0 ||
+      (Boolean(postProxy?.enable) && extractNodeServerDomains(postProxy?.node).length > 0),
+    isModeCaptured: Boolean((directProxy && mode === 'direct') || (globalProxy && mode === 'global'))
+  })
 
   if (controlDns && profile.dns) {
     profile.dns['proxy-server-nameserver-policy'] =
@@ -123,6 +159,10 @@ export async function prepareProfile(
     profile,
     mode,
     directProxy,
+    globalProxy,
+    directGroupMember,
+    globalGroupMember,
+    postProxyNames,
     generatedProxyNames,
     baseRules,
     rules,
@@ -136,7 +176,7 @@ export async function prepareProfile(
 
 export function withProfileMode(candidate: PreparedProfile, mode: OutboundMode): PreparedProfile {
   const profile = structuredClone(candidate.profile)
-  setProfileMode(profile, mode, candidate.directProxy, candidate.mode)
+  setProfileMode(profile, mode, candidate.directProxy, candidate.mode, candidate.globalProxy)
   if (profile.mode === 'rule') delete (profile as Partial<MihomoConfig>).mode
   return {
     ...candidate,
@@ -483,10 +523,13 @@ export async function getRuntimeConfig(): Promise<MihomoConfig> {
 }
 
 export function getRuleEditorState(): RuleEditorState {
+  const captured =
+    (activeProfile?.directProxy && activeProfile.mode === 'direct') ||
+    (activeProfile?.globalProxy && activeProfile.mode === 'global')
   return {
     current: activeProfile?.current,
     rules: activeProfile?.rules ?? [],
     generatedProxyNames: activeProfile?.generatedProxyNames ?? [],
-    ruleOffset: activeProfile?.directProxy && activeProfile.mode === 'direct' ? 2 : 0
+    ruleOffset: captured ? 2 : 0
   }
 }

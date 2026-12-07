@@ -1,8 +1,21 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { applyPreProxy, restorePersistedPreProxyRules } from '../src/main/core/preProxy'
-import { applyPostProxy, restorePersistedPostProxyRules } from '../src/main/core/postProxy'
-import { setProfileMode } from '../src/main/core/proxy-routing'
+import {
+  applyPreProxy,
+  findPreProxySkippedProviders,
+  restorePersistedPreProxyRules
+} from '../src/main/core/preProxy'
+import { applyPostProxy, applyPostProxyPlan, restorePersistedPostProxyRules } from '../src/main/core/postProxy'
+import {
+  extractNodeServerDomains,
+  hardenDnsForProxyChain,
+  setProfileMode
+} from '../src/main/core/proxy-routing'
+import {
+  POST_PROXY_TEMPLATES,
+  getPostProxyProtocolWarning,
+  hasDomainProxyServer
+} from '../src/renderer/src/components/preproxy/pre-proxy-templates'
 import { applyProfileRuleEdits } from '../src/main/core/profile-rule-edits'
 import { mergeProxySettings } from '../src/main/config/proxy-settings'
 import { parseYaml, stringifyYaml } from '../src/main/utils/yaml'
@@ -341,4 +354,320 @@ test('delay tests respect concurrency limits, visit each node once and handle an
   assert.equal(normalizeDelayTestConcurrency(undefined), 50)
   assert.equal(normalizeDelayTestConcurrency(-1), 1)
   assert.equal(normalizeDelayTestConcurrency(9999), 512)
+})
+
+test('mergeProxySettings preserves proxyDirect and proxyGlobal toggles across edits', () => {
+  const defaults = {
+    preProxy: { enable: false, proxyDirect: false, proxyGlobal: false, node },
+    postProxy: { enable: false, proxyDirect: false, proxyGlobal: false, node }
+  }
+  const initial = {
+    preProxy: { enable: true, proxyDirect: true, proxyGlobal: true, node },
+    postProxy: { enable: true, proxyDirect: true, proxyGlobal: false, node }
+  } as AppConfig
+  const afterNodeSave = mergeProxySettings(
+    initial,
+    { preProxy: { node: { type: 'http', server: '127.0.0.1', port: 8080 } } },
+    defaults
+  )
+  assert.equal(afterNodeSave.preProxy?.proxyDirect, true)
+  assert.equal(afterNodeSave.preProxy?.proxyGlobal, true)
+  const afterPostToggle = mergeProxySettings(
+    afterNodeSave,
+    { postProxy: { proxyGlobal: true } },
+    defaults
+  )
+  assert.equal(afterPostToggle.postProxy?.enable, true)
+  assert.equal(afterPostToggle.postProxy?.proxyDirect, true)
+  assert.equal(afterPostToggle.postProxy?.proxyGlobal, true)
+})
+
+test('applyPreProxy proxyGlobal rewrites custom GLOBAL or synthesizes GLOBAL without touching non-GLOBAL groups', () => {
+  const withCustomGlobal = createProfile()
+  withCustomGlobal['proxy-groups']!.push({
+    name: 'GLOBAL',
+    type: 'select',
+    proxies: ['DIRECT', '节点', '代理组'],
+    'default-selected': 'DIRECT'
+  })
+  const preName = applyPreProxy(withCustomGlobal, { enable: true, proxyGlobal: true, node })
+  assert.equal(preName, '前置代理')
+  // proxyDirect is false so non-GLOBAL groups and rules keep DIRECT
+  assert.deepEqual(withCustomGlobal['proxy-groups']![0].proxies, ['节点', 'DIRECT'])
+  assert.equal(withCustomGlobal.rules![1], 'IP-CIDR,10.0.0.0/8,DIRECT,no-resolve,src')
+  const customGlobal = withCustomGlobal['proxy-groups']!.find((g) => g.name === 'GLOBAL')!
+  assert.deepEqual(customGlobal.proxies, ['前置代理', '节点', '代理组'])
+  assert.equal(customGlobal['default-selected'], '前置代理')
+
+  const withoutGlobal = createProfile()
+  applyPreProxy(withoutGlobal, { enable: true, proxyGlobal: true, node })
+  const synthesized = withoutGlobal['proxy-groups']!.find((g) => g.name === 'GLOBAL')!
+  assert.ok(synthesized)
+  assert.deepEqual(synthesized.proxies, ['前置代理', 'REJECT', '节点', '直连', '代理组'])
+})
+
+test('applyPostProxyPlan skips pure-local groups unless proxyDirect is enabled and preserves REJECT-only groups', () => {
+  const profile = createProfile()
+  profile.proxies!.push({ name: '拒绝', type: 'reject' })
+  profile['proxy-groups']!.push(
+    { name: '全球直连', type: 'select', proxies: ['DIRECT', '直连'] },
+    { name: '广告拦截', type: 'select', proxies: ['REJECT', '拒绝'] }
+  )
+  profile.rules = [
+    'DOMAIN,ad.test,广告拦截',
+    'DOMAIN,direct-group.test,全球直连',
+    'DOMAIN,direct-literal.test,DIRECT',
+    'DOMAIN,direct-proxy.test,直连',
+    'DOMAIN,sub.test,节点',
+    'MATCH,代理组'
+  ]
+
+  const disabledDirect = structuredClone(profile)
+  const resOff = applyPostProxyPlan(disabledDirect, { enable: true, proxyDirect: false, node })
+  assert.equal(resOff.directProxy, undefined)
+  assert.equal(disabledDirect.rules![0], 'DOMAIN,ad.test,广告拦截')
+  assert.equal(disabledDirect.rules![1], 'DOMAIN,direct-group.test,全球直连')
+  assert.equal(disabledDirect.rules![2], 'DOMAIN,direct-literal.test,DIRECT')
+  assert.equal(disabledDirect.rules![3], 'DOMAIN,direct-proxy.test,直连')
+  assert.ok(disabledDirect.rules![4].startsWith('DOMAIN,sub.test,__SPARKLE_POST_PROXY__'))
+  assert.ok(disabledDirect.rules![5].startsWith('MATCH,__SPARKLE_POST_PROXY__'))
+
+  const enabledDirect = structuredClone(profile)
+  const resOn = applyPostProxyPlan(enabledDirect, { enable: true, proxyDirect: true, node })
+  assert.ok(resOn.directProxy)
+  assert.equal(enabledDirect.rules![0], 'DOMAIN,ad.test,广告拦截')
+  assert.ok(enabledDirect.rules![1].startsWith('DOMAIN,direct-group.test,__SPARKLE_POST_PROXY__'))
+  assert.equal(enabledDirect.rules![2], `DOMAIN,direct-literal.test,${resOn.directProxy}`)
+  assert.ok(enabledDirect.rules![3].startsWith('DOMAIN,direct-proxy.test,__SPARKLE_POST_PROXY__'))
+  assert.equal(enabledDirect['sub-rules']!.子规则[1], `MATCH,${resOn.directProxy}`)
+  const directLanding = enabledDirect.proxies!.find((p) => p.name === resOn.directProxy)!
+  assert.equal(directLanding['dialer-proxy'], undefined)
+})
+
+test('applyPostProxyPlan distinguishes preProxy direct capture vs preProxy without proxyDirect', () => {
+  const withoutPreDirect = createProfile()
+  const preA = applyPreProxy(withoutPreDirect, { enable: true, proxyDirect: false, node })
+  const resA = applyPostProxyPlan(
+    withoutPreDirect,
+    { enable: true, proxyDirect: true, node },
+    { preProxy: preA, preProxyDirect: false }
+  )
+  assert.ok(resA.directProxy)
+  const landingA = withoutPreDirect.proxies!.find((p) => p.name === resA.directProxy)!
+  assert.equal(landingA['dialer-proxy'], undefined)
+  assert.equal(withoutPreDirect.rules![1], `IP-CIDR,10.0.0.0/8,${resA.directProxy},no-resolve,src`)
+
+  const withPreDirect = createProfile()
+  const preB = applyPreProxy(withPreDirect, { enable: true, proxyDirect: true, node })
+  const resB = applyPostProxyPlan(
+    withPreDirect,
+    { enable: true, proxyDirect: true, node },
+    { preProxy: preB, preProxyDirect: true }
+  )
+  assert.ok(resB.directProxy)
+  const landingB = withPreDirect.proxies!.find((p) => p.name === resB.directProxy)!
+  assert.equal(landingB['dialer-proxy'], preB)
+  assert.equal(withPreDirect.rules![1], `IP-CIDR,10.0.0.0/8,${resB.directProxy},no-resolve,src`)
+  assert.equal(withPreDirect['sub-rules']!.子规则[1], `MATCH,${resB.directProxy}`)
+})
+
+test('applyPostProxyPlan proxyGlobal synthesizes GLOBAL without landing nodes and supports GLOBAL dialer', () => {
+  const profile = createProfile()
+  const res = applyPostProxyPlan(profile, { enable: true, proxyGlobal: true, node })
+  assert.ok(res.globalProxy)
+  const globalLanding = profile.proxies!.find((p) => p.name === res.globalProxy)!
+  assert.equal(globalLanding['dialer-proxy'], 'GLOBAL')
+  const globalGroup = profile['proxy-groups']!.find((g) => g.name === 'GLOBAL')!
+  assert.ok(globalGroup)
+  assert.ok(!globalGroup.proxies!.some((name) => res.landingNames.includes(name)))
+})
+
+test('setProfileMode switches cleanly across rule, direct, and global captures', () => {
+  const profile = createProfile()
+  const baseRules = [...profile.rules!]
+  setProfileMode(profile, 'direct', 'DIRECT_CAP', undefined, 'GLOBAL_CAP')
+  assert.equal(profile.mode, 'rule')
+  assert.deepEqual(profile.rules!.slice(0, 2), ['MATCH,DIRECT_CAP', 'MATCH,REJECT'])
+  assert.deepEqual(profile.rules!.slice(2), baseRules)
+
+  setProfileMode(profile, 'global', 'DIRECT_CAP', 'direct', 'GLOBAL_CAP')
+  assert.equal(profile.mode, 'rule')
+  assert.deepEqual(profile.rules!.slice(0, 2), ['MATCH,GLOBAL_CAP', 'MATCH,REJECT'])
+  assert.deepEqual(profile.rules!.slice(2), baseRules)
+
+  setProfileMode(profile, 'rule', 'DIRECT_CAP', 'global', 'GLOBAL_CAP')
+  assert.equal(profile.mode, 'rule')
+  assert.deepEqual(profile.rules, baseRules)
+})
+
+test('applyPreProxy excludes generated preproxy from non-explicit include-all groups only', () => {
+  const profile = createProfile()
+  profile['proxy-groups'] = [
+    { name: '自动选择', type: 'url-test', 'include-all': true, url: 'http://example.com', interval: 300 },
+    { name: '手动组', type: 'select', proxies: ['节点', 'DIRECT'], 'include-all-proxies': true }
+  ]
+  applyPreProxy(profile, { enable: true, proxyDirect: false, node })
+  assert.equal(profile['proxy-groups']![0]['exclude-filter'], '^前置代理$')
+  assert.equal(profile['proxy-groups']![1]['exclude-filter'], '^前置代理$')
+
+  const withDirectCapture = createProfile()
+  withDirectCapture['proxy-groups'] = [
+    { name: '自动选择', type: 'url-test', 'include-all': true, url: 'http://example.com', interval: 300 },
+    { name: '手动组', type: 'select', proxies: ['节点', 'DIRECT'], 'include-all-proxies': true }
+  ]
+  applyPreProxy(withDirectCapture, { enable: true, proxyDirect: true, proxyGlobal: true, node })
+  assert.equal(withDirectCapture['proxy-groups']![0]['exclude-filter'], '^前置代理$')
+  // 手动组 now explicitly includes 前置代理 after DIRECT rewrite, so it must NOT exclude it
+  assert.equal(withDirectCapture['proxy-groups']![1]['exclude-filter'], undefined)
+})
+
+test('applyPostProxyPlan skips mixed select groups currently on DIRECT and hardens auto empty-fallback', () => {
+  const profile = createProfile()
+  profile['proxy-groups'] = [
+    { name: '全球直连', type: 'select', proxies: ['DIRECT', '节点'] },
+    { name: '漏网之鱼', type: 'select', proxies: ['全球直连', '节点'] },
+    { name: '自动选择', type: 'url-test', proxies: ['节点'], url: 'http://example.com', interval: 300 },
+    {
+      name: '故障转移',
+      type: 'fallback',
+      proxies: ['节点'],
+      'empty-fallback': 'COMPATIBLE',
+      url: 'http://example.com',
+      interval: 300
+    },
+    {
+      name: '保留回退',
+      type: 'load-balance',
+      proxies: ['节点'],
+      'empty-fallback': '节点',
+      url: 'http://example.com',
+      interval: 300
+    }
+  ]
+  profile.rules = [
+    'DOMAIN,direct-mix.test,全球直连',
+    'DOMAIN,indirect-mix.test,漏网之鱼',
+    'DOMAIN,auto.test,自动选择',
+    'DOMAIN,fb.test,故障转移',
+    'MATCH,保留回退'
+  ]
+
+  const defaultDirect = structuredClone(profile)
+  applyPostProxyPlan(defaultDirect, { enable: true, proxyDirect: false, node })
+  assert.equal(defaultDirect.rules![0], 'DOMAIN,direct-mix.test,全球直连')
+  assert.equal(defaultDirect.rules![1], 'DOMAIN,indirect-mix.test,漏网之鱼')
+  assert.ok(defaultDirect.rules![2].startsWith('DOMAIN,auto.test,__SPARKLE_POST_PROXY__'))
+  assert.equal(defaultDirect['proxy-groups']![2]['empty-fallback'], 'REJECT')
+  assert.equal(defaultDirect['proxy-groups']![3]['empty-fallback'], 'REJECT')
+  assert.equal(defaultDirect['proxy-groups']![4]['empty-fallback'], '节点')
+
+  // When 全球直连 is live-selected to a remote node, both 全球直连 and 漏网之鱼 get wrapped
+  const switchedToProxy = structuredClone(profile)
+  applyPostProxyPlan(
+    switchedToProxy,
+    { enable: true, proxyDirect: false, node },
+    { selectedGroups: { '全球直连': '节点' } }
+  )
+  assert.ok(switchedToProxy.rules![0].startsWith('DOMAIN,direct-mix.test,__SPARKLE_POST_PROXY__'))
+  assert.ok(switchedToProxy.rules![1].startsWith('DOMAIN,indirect-mix.test,__SPARKLE_POST_PROXY__'))
+
+  // Also skips select groups currently pointing to preProxy when preProxyDirect is active
+  const preAndPost = structuredClone(profile)
+  const preName = applyPreProxy(preAndPost, { enable: true, proxyDirect: true, node })
+  applyPostProxyPlan(
+    preAndPost,
+    { enable: true, proxyDirect: false, node },
+    { preProxy: preName, preProxyDirect: true, selectedGroups: { '全球直连': preName! } }
+  )
+  assert.equal(preAndPost.rules![0], 'DOMAIN,direct-mix.test,全球直连')
+  assert.equal(preAndPost.rules![1], 'DOMAIN,indirect-mix.test,漏网之鱼')
+})
+
+test('applyPreProxy and applyPostProxyPlan handle rule-providers, ntp, listeners, and tunnels', () => {
+  const profile = createProfile()
+  profile['rule-providers'] = {
+    remote: { type: 'http', behavior: 'domain', url: 'https://example.com/r.yaml' },
+    custom: { type: 'http', behavior: 'domain', url: 'https://example.com/c.yaml', proxy: '自定义' }
+  }
+  profile.ntp = { enable: true, server: 'time.apple.com' }
+  profile.listeners = [
+    { name: 'l1', type: 'socks', port: 1081, proxy: 'DIRECT' },
+    { name: 'l2', type: 'socks', port: 1082, proxy: '代理组' }
+  ]
+  profile.tunnels = [
+    'tcp,127.0.0.1:2001,8.8.8.8:53,DIRECT',
+    { network: ['udp'], address: '127.0.0.1:2002', target: '8.8.8.8:53', proxy: '节点' }
+  ]
+
+  const pre = applyPreProxy(profile, { enable: true, proxyDirect: true, node })
+  assert.equal(profile['rule-providers']!.remote.proxy, pre)
+  assert.equal(profile['rule-providers']!.custom.proxy, '自定义')
+  assert.equal(profile.ntp!['dialer-proxy'], pre)
+  assert.equal(profile.listeners![0].proxy, pre)
+  assert.equal(profile.tunnels![0], `tcp,127.0.0.1:2001,8.8.8.8:53,${pre}`)
+
+  const res = applyPostProxyPlan(
+    profile,
+    { enable: true, proxyDirect: true, node },
+    { preProxy: pre, preProxyDirect: true }
+  )
+  assert.equal(profile.listeners![0].proxy, res.directProxy)
+  assert.ok(String(profile.listeners![1].proxy).startsWith('__SPARKLE_POST_PROXY__'))
+  assert.equal(profile.tunnels![0], `tcp,127.0.0.1:2001,8.8.8.8:53,${res.directProxy}`)
+  assert.ok(
+    String((profile.tunnels![1] as { proxy: string }).proxy).startsWith('__SPARKLE_POST_PROXY__')
+  )
+})
+
+test('hardenDnsForProxyChain, extractNodeServerDomains, and template protocol warnings match Mihomo guidance', () => {
+  assert.deepEqual(extractNodeServerDomains({ type: 'ss', server: 'relay.example.com' }), [
+    'relay.example.com'
+  ])
+  assert.deepEqual(
+    extractNodeServerDomains({
+      type: 'wireguard',
+      peers: [{ server: '1.1.1.1' }, { server: 'wg.example.com' }]
+    }),
+    ['wg.example.com']
+  )
+  assert.deepEqual(extractNodeServerDomains({ type: 'socks5', server: '127.0.0.1' }), [])
+  assert.equal(hasDomainProxyServer({ type: 'ss', server: 'relay.example.com' }), true)
+  assert.equal(hasDomainProxyServer({ type: 'socks5', server: '127.0.0.1' }), false)
+  assert.equal(hasDomainProxyServer({ type: 'socks5', server: '::1' }), false)
+
+  const seeded = createProfile()
+  seeded.dns = {
+    enable: true,
+    'respect-rules': true,
+    'default-nameserver': ['223.5.5.5'],
+    'proxy-server-nameserver': []
+  }
+  hardenDnsForProxyChain(seeded, { hasProxyChain: true, hasDomainServer: true, isModeCaptured: false })
+  assert.deepEqual(seeded.dns['proxy-server-nameserver'], ['223.5.5.5'])
+  assert.equal(seeded.dns['respect-rules'], true)
+
+  const noDefault = createProfile()
+  noDefault.dns = { enable: true, 'respect-rules': true, 'default-nameserver': [], 'proxy-server-nameserver': [] }
+  hardenDnsForProxyChain(noDefault, {
+    hasProxyChain: true,
+    hasDomainServer: false,
+    isModeCaptured: true
+  })
+  assert.equal(noDefault.dns['respect-rules'], undefined)
+
+  assert.equal(POST_PROXY_TEMPLATES.some((t) => t.key === 'easytier'), false)
+  assert.equal(POST_PROXY_TEMPLATES.some((t) => t.key === 'tailscale'), false)
+  assert.equal(POST_PROXY_TEMPLATES.some((t) => t.key === 'zerotier'), false)
+  assert.equal(getPostProxyProtocolWarning({ type: 'easytier' })?.level, 'danger')
+  assert.equal(getPostProxyProtocolWarning({ type: 'hysteria2' })?.level, 'warning')
+  assert.equal(getPostProxyProtocolWarning({ type: 'openvpn', proto: 'udp' })?.level, 'warning')
+  assert.equal(getPostProxyProtocolWarning({ type: 'openvpn', proto: 'tcp' }), null)
+  assert.equal(getPostProxyProtocolWarning({ type: 'socks5' }), null)
+
+  const pProfile = createProfile()
+  pProfile['proxy-providers']!.订阅 = {
+    type: 'http',
+    override: { 'override-expr': ['.udp = true'] }
+  }
+  assert.deepEqual(findPreProxySkippedProviders(pProfile), ['订阅'])
 })

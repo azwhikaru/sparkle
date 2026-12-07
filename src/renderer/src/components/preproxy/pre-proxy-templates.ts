@@ -315,3 +315,63 @@ export const PRE_PROXY_TEMPLATES: PreProxyTemplate[] = [
     }
   }
 ]
+
+export const POST_PROXY_UNSUPPORTED_TYPES = new Set(['easytier', 'tailscale', 'zerotier'])
+export const POST_PROXY_UDP_TYPES = new Set([
+  'hysteria',
+  'hysteria2',
+  'tuic',
+  'shadowquic',
+  'wireguard',
+  'masque'
+])
+
+export const POST_PROXY_TEMPLATES: PreProxyTemplate[] = PRE_PROXY_TEMPLATES.filter(
+  (template) => !POST_PROXY_UNSUPPORTED_TYPES.has(template.key)
+)
+
+function isIpLiteral(value: string): boolean {
+  const host = value.trim().replace(/^\[(.*)\]$/, '$1')
+  if (!host || host.toLowerCase() === 'localhost') return true
+  if (host.includes(':')) return true
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
+  if (!ipv4Match) return false
+  return ipv4Match.slice(1).every((part) => Number(part) <= 255)
+}
+
+export function hasDomainProxyServer(node?: Record<string, unknown>): boolean {
+  if (!node || typeof node !== 'object') return false
+  const candidates: unknown[] = [node.server]
+  if (Array.isArray(node.peers)) {
+    for (const peer of node.peers) {
+      if (peer && typeof peer === 'object') {
+        candidates.push((peer as Record<string, unknown>).server)
+      }
+    }
+  }
+  return candidates.some((item) => typeof item === 'string' && item.trim() !== '' && !isIpLiteral(item))
+}
+
+export function getPostProxyProtocolWarning(
+  node?: Record<string, unknown>
+): { level: 'danger' | 'warning'; message: string } | null {
+  if (!node || typeof node !== 'object' || typeof node.type !== 'string') return null
+  const type = node.type.trim().toLowerCase()
+  if (!type) return null
+  if (POST_PROXY_UNSUPPORTED_TYPES.has(type)) {
+    return {
+      level: 'danger',
+      message: `${type} 协议不遵循 Mihomo dialer-proxy 链式拨号，作为后置代理会直接从本机出站；建议改用 SOCKS5 / Shadowsocks / VMess / VLESS / Trojan 等 TCP 协议。`
+    }
+  }
+  if (
+    POST_PROXY_UDP_TYPES.has(type) ||
+    (type === 'openvpn' && String(node.proto ?? 'udp').trim().toLowerCase() !== 'tcp')
+  ) {
+    return {
+      level: 'warning',
+      message: `${type} 依赖 UDP / QUIC 传输；Mihomo 文档建议中转落地优先使用 TCP 协议，如坚持使用需确保所有上游中转节点均已支持并开启 UDP 转发。`
+    }
+  }
+  return null
+}

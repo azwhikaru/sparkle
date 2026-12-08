@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { mihomoRulesDisable } from '@renderer/utils/ipc'
 import RuleDetailTooltip from './rule-detail-tooltip'
 import { parseMihomoRule } from '@renderer/utils/mihomo-rule'
+import { platform } from '@renderer/utils/init'
 import { LuArrowDown, LuArrowUp, LuChevronsDown, LuChevronsUp, LuTrash2 } from 'react-icons/lu'
 
 import relativeTime from 'dayjs/plugin/relativeTime'
@@ -80,7 +81,20 @@ const RuleItem: React.FC<Props> = ({
       }
     }
     document.addEventListener('mousemove', handleMouseMove)
-    return () => document.removeEventListener('mousemove', handleMouseMove)
+    if (platform !== 'android') {
+      return () => document.removeEventListener('mousemove', handleMouseMove)
+    }
+    const handleOutsideTouch = (e: PointerEvent): void => {
+      if (wrapperRef.current && e.target instanceof Node && wrapperRef.current.contains(e.target)) {
+        return
+      }
+      setShowTooltip(false)
+    }
+    document.addEventListener('pointerdown', handleOutsideTouch, true)
+    return () => {
+      document.removeEventListener('mousemove', handleMouseMove)
+      document.removeEventListener('pointerdown', handleOutsideTouch, true)
+    }
   }, [showTooltip])
 
   const handleToggle = async (v: boolean): Promise<void> => {
@@ -210,6 +224,17 @@ const RuleItem: React.FC<Props> = ({
                   ref={wrapperRef}
                   onMouseEnter={handleMouseEnter}
                   onMouseLeave={handleMouseLeave}
+                  onPointerDown={
+                    platform === 'android' ? (e) => e.stopPropagation() : undefined
+                  }
+                  onClick={
+                    platform === 'android'
+                      ? (e) => {
+                          e.stopPropagation()
+                          setShowTooltip((prev) => !prev)
+                        }
+                      : undefined
+                  }
                 >
                   <Chip
                     size="sm"

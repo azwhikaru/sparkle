@@ -8,3 +8,8 @@ out
 *.log*
 .idea
 *.ttf
+.android-tools/
+android/.gradle/
+android/local.properties
+android/**/build/
+android/app/libs/*.aar

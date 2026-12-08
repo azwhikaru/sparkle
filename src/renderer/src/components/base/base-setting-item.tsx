@@ -1,6 +1,7 @@
 import { Separator, cn } from '@heroui/react'
 
 import React from 'react'
+import { isAndroid } from '@renderer/utils/init'
 
 export interface SettingItemProps {
   title: React.ReactNode
@@ -11,9 +12,11 @@ export interface SettingItemProps {
   align?: 'start' | 'center'
   variant?: 'default' | 'compact'
   contentAlign?: 'start' | 'end'
+  desktopOnly?: boolean
 }
 
 const SettingItem: React.FC<SettingItemProps> = (props) => {
+  if (props.desktopOnly && isAndroid) return null
   const {
     title,
     actions,
@@ -31,7 +34,7 @@ const SettingItem: React.FC<SettingItemProps> = (props) => {
   return (
     <>
       {compatKey ? (
-        <div className="select-text h-8 w-full flex justify-between">
+        <div className={`${isAndroid ? 'setting-item--legacy ' : ''}select-text h-8 w-full flex justify-between`}>
           <div className="h-full flex items-center">
             <h4 className="h-full text-md leading-8 whitespace-nowrap">{title}</h4>
             <div>{actions}</div>

@@ -3,10 +3,10 @@ import React from 'react'
 import SettingCard from '../base/base-setting-card'
 import SettingItem from '../base/base-setting-item'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
-import { supportsGateway } from '@renderer/utils/init'
+import { isAndroid, supportsGateway } from '@renderer/utils/init'
 const titleMap = {
   sysproxyCardStatus: '系统代理',
-  tunCardStatus: '虚拟网卡',
+  tunCardStatus: isAndroid ? 'VPN' : '虚拟网卡',
   preProxyCardStatus: '前置代理',
   postProxyCardStatus: '后置代理',
   gatewayCardStatus: '网关模式',
@@ -26,7 +26,7 @@ const SiderConfig: React.FC = () => {
   const { appConfig, patchAppConfig } = useAppConfig()
   const {
     sysproxyCardStatus = 'col-span-1',
-    tunCardStatus = 'col-span-1',
+    tunCardStatus = isAndroid ? 'col-span-2' : 'col-span-1',
     preProxyCardStatus = 'col-span-2',
     postProxyCardStatus = 'col-span-2',
     gatewayCardStatus = 'col-span-1',
@@ -64,7 +64,7 @@ const SiderConfig: React.FC = () => {
 
   return (
     <SettingCard header="侧边栏设置">
-      {Object.keys(cardStatus).map((key, index, array) => {
+      {Object.keys(cardStatus).filter((key) => !isAndroid || key !== 'sysproxyCardStatus').map((key, index, array) => {
         return (
           <SettingItem
             compatKey="legacy"

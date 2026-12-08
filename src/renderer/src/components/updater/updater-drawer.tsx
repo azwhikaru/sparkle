@@ -1,3 +1,4 @@
+import { drawerCloseAnimationMs } from '@renderer/utils/init'
 import { Button, Drawer, Label, Link, ProgressBar, Spinner } from '@heroui/react'
 import ReactMarkdown from 'react-markdown'
 import React, { useEffect, useRef, useState } from 'react'
@@ -20,7 +21,7 @@ interface Props {
   reopenSignal?: number
 }
 
-const DRAWER_CLOSE_ANIMATION_MS = 700
+
 const isLinux = platform === 'linux'
 
 const UpdaterDrawer: React.FC<Props> = (props) => {
@@ -48,7 +49,7 @@ const UpdaterDrawer: React.FC<Props> = (props) => {
   const onUpdate = async (): Promise<void> => {
     try {
       setDownloading(true)
-      await downloadAndInstallUpdate(version, tag)
+      await downloadAndInstallUpdate(version, tag); if (platform === 'android') setDownloading(false)
     } catch (e) {
       notify(e, { variant: 'danger' })
       setDownloading(false)
@@ -77,7 +78,7 @@ const UpdaterDrawer: React.FC<Props> = (props) => {
     closeTimer.current = setTimeout(() => {
       closeTimer.current = null
       onClose()
-    }, DRAWER_CLOSE_ANIMATION_MS)
+    }, drawerCloseAnimationMs)
   }
 
   const isDownloading = updateStatus?.downloading || downloading

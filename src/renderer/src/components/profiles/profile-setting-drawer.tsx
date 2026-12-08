@@ -1,3 +1,4 @@
+import { drawerCloseAnimationMs } from '@renderer/utils/init'
 import { Button, Drawer, Input, InputGroup, Switch, Tooltip } from '@heroui/react'
 import React, { useState, useEffect, useRef } from 'react'
 import SettingItem from '../base/base-setting-item'
@@ -10,7 +11,7 @@ import {
   getUserAgent
 } from '@renderer/utils/ipc'
 import debounce from '@renderer/utils/debounce'
-import { IoIosHelpCircle } from 'react-icons/io'
+import HelpTooltip from '../base/help-tooltip'
 import { BiCopy, BiHide, BiShow } from 'react-icons/bi'
 import { LuArrowRight, LuRefreshCw } from 'react-icons/lu'
 import { notify } from '@renderer/utils/notification'
@@ -20,7 +21,7 @@ interface Props {
   reopenSignal?: number
 }
 
-const DRAWER_CLOSE_ANIMATION_MS = 700
+
 
 const ProfileSettingDrawer: React.FC<Props> = (props) => {
   const { onClose, reopenSignal } = props
@@ -115,7 +116,7 @@ const ProfileSettingDrawer: React.FC<Props> = (props) => {
     closeTimer.current = setTimeout(() => {
       closeTimer.current = null
       onClose()
-    }, DRAWER_CLOSE_ANIMATION_MS)
+    }, drawerCloseAnimationMs)
   }
 
   return (
@@ -152,14 +153,7 @@ const ProfileSettingDrawer: React.FC<Props> = (props) => {
               <SettingItem
                 title="为不同订阅分别指定工作目录"
                 actions={
-                  <Tooltip>
-                    <Button aria-label="说明" isIconOnly size="sm" variant="ghost">
-                      <IoIosHelpCircle className="text-lg" />
-                    </Button>
-                    <Tooltip.Content>
-                      开启后可以避免不同订阅中存在相同代理组名时无法分别保存选择的节点
-                    </Tooltip.Content>
-                  </Tooltip>
+                  <HelpTooltip delay={null} content="开启后可以避免不同订阅中存在相同代理组名时无法分别保存选择的节点" />
                 }
                 {...settingItemProps}
                 divider

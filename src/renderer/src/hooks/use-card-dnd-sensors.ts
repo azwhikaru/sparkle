@@ -7,8 +7,11 @@ import {
   type TouchSensorOptions
 } from '@dnd-kit/core'
 import type { MouseEvent, TouchEvent } from 'react'
+import { isAndroid } from '@renderer/utils/init'
 
-const noDndSelector = 'button, input, textarea, select, a, [data-no-dnd]'
+const noDndSelector = isAndroid
+  ? 'button, input, textarea, select, a, [role="switch"], .border-switch, .switch, label, [data-no-dnd]'
+  : 'button, input, textarea, select, a, [data-no-dnd]'
 
 function shouldHandleEvent(event: Event): boolean {
   const target = event.target
@@ -51,6 +54,7 @@ interface CardDndSensorOptions {
 
 export function useCardDndSensors(options: CardDndSensorOptions = {}) {
   const { mouseDistance = 4, touchDelay = 180, touchTolerance = 8 } = options
+  const resolvedTouchDelay = isAndroid ? Math.max(touchDelay, 400) : touchDelay
 
   return useSensors(
     useSensor(CardMouseSensor, {
@@ -60,7 +64,7 @@ export function useCardDndSensors(options: CardDndSensorOptions = {}) {
     }),
     useSensor(CardTouchSensor, {
       activationConstraint: {
-        delay: touchDelay,
+        delay: resolvedTouchDelay,
         tolerance: touchTolerance
       }
     })

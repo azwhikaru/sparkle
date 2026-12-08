@@ -1,7 +1,7 @@
 import { Button, Separator } from '@heroui/react'
 
 import { useTheme } from 'next-themes'
-import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { NavigateFunction, useLocation, useNavigate, useRoutes } from 'react-router-dom'
 import OutboundModeSwitcher from '@renderer/components/sider/outbound-mode-switcher'
 import { IoSettings } from 'react-icons/io5'
@@ -40,14 +40,27 @@ const App: React.FC = () => {
   const [siderWidthValue, setSiderWidthValue] = useState(siderWidth)
   const siderWidthValueRef = useRef(siderWidthValue)
   const [resizing, setResizing] = useState(false)
+  const [isAndroidNarrow, setIsAndroidNarrow] = useState(
+    () => platform === 'android' && window.matchMedia('(max-width: 720px)').matches
+  )
+  const appRef = useRef<HTMLDivElement>(null)
+  const mainRef = useRef<HTMLDivElement>(null)
+  const lastDetailRouteRef = useRef('/proxies')
+  const prevPathnameRef = useRef('')
+  const transitionTimerRef = useRef<number | undefined>(undefined)
+  const transitionRafRef = useRef<number | undefined>(undefined)
+  const transitionRaf2Ref = useRef<number | undefined>(undefined)
+  const transitionCleanupRef = useRef<(() => void) | null>(null)
+  const exitingToHomeRef = useRef(false)
   const resizingRef = useRef(resizing)
   const resizePointerIdRef = useRef<number | null>(null)
   const [siderHovered, setSiderHovered] = useState(false)
   const siderHoverTimerRef = useRef<number | undefined>(undefined)
   const siderPointerInsideRef = useRef(false)
-  const siderCollapsed = siderWidthValue === narrowWidth
+  const effectiveSiderWidth = platform === 'android' ? Math.max(siderWidthValue, 250) : siderWidthValue
+  const siderCollapsed = platform === 'android' ? false : siderWidthValue === narrowWidth
   const siderExpandedOnHover = siderCollapsed && siderHovered && !resizing
-  const displayedSiderWidth = siderExpandedOnHover ? narrowWidth + 120 : siderWidthValue
+  const displayedSiderWidth = siderExpandedOnHover ? narrowWidth + 120 : effectiveSiderWidth
 
   const scheduleSiderHover = (expanded: boolean): void => {
     window.clearTimeout(siderHoverTimerRef.current)
@@ -70,6 +83,208 @@ const App: React.FC = () => {
   const location = useLocation()
   const page = useRoutes(routes)
   useDeferredRoutePreload()
+
+  const pathnameRef = useRef(location.pathname)
+  pathnameRef.current = location.pathname
+  const isAndroidNarrowRef = useRef(isAndroidNarrow)
+  isAndroidNarrowRef.current = isAndroidNarrow
+  const disableAnimationRef = useRef(disableAnimation)
+  disableAnimationRef.current = disableAnimation
+
+  const isReducedMotion = (): boolean =>
+    disableAnimationRef.current ||
+    document.documentElement.dataset.androidReducedMotion === 'true' ||
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+  const clearAndroidTransitionState = (): void => {
+    if (transitionRafRef.current !== undefined) {
+      window.cancelAnimationFrame(transitionRafRef.current)
+      transitionRafRef.current = undefined
+    }
+    if (transitionRaf2Ref.current !== undefined) {
+      window.cancelAnimationFrame(transitionRaf2Ref.current)
+      transitionRaf2Ref.current = undefined
+    }
+    window.clearTimeout(transitionTimerRef.current)
+    transitionTimerRef.current = undefined
+    if (transitionCleanupRef.current) {
+      const cleanup = transitionCleanupRef.current
+      transitionCleanupRef.current = null
+      cleanup()
+    }
+    const appEl = appRef.current
+    if (appEl) {
+      delete appEl.dataset.androidTransition
+    }
+    exitingToHomeRef.current = false
+  }
+
+  const onMainTransitionEnd = (fallbackMs: number, onDone: () => void): void => {
+    const mainEl = mainRef.current
+    let finished = false
+    let timerId: number | undefined
+    const handleEnd = (event: TransitionEvent): void => {
+      if (event.target !== mainEl || event.propertyName !== 'transform') return
+      finish()
+    }
+    const cleanup = (): void => {
+      mainEl?.removeEventListener('transitionend', handleEnd)
+      window.clearTimeout(timerId)
+    }
+    const finish = (): void => {
+      if (finished) return
+      finished = true
+      if (transitionCleanupRef.current === cleanup) {
+        transitionCleanupRef.current = null
+      }
+      transitionTimerRef.current = undefined
+      cleanup()
+      onDone()
+    }
+    if (mainEl) {
+      mainEl.addEventListener('transitionend', handleEnd)
+    }
+    timerId = window.setTimeout(finish, fallbackMs)
+    transitionTimerRef.current = timerId
+    transitionCleanupRef.current = cleanup
+  }
+
+  const navigateHomeWithTransition = (): void => {
+    if (
+      !isAndroidNarrowRef.current ||
+      pathnameRef.current === '/home' ||
+      isReducedMotion()
+    ) {
+      clearAndroidTransitionState()
+      navigate('/home')
+      return
+    }
+    if (exitingToHomeRef.current) return
+    const appEl = appRef.current
+    if (!appEl) {
+      navigate('/home')
+      return
+    }
+    clearAndroidTransitionState()
+    exitingToHomeRef.current = true
+    appEl.dataset.androidTransition = 'exit-prepare'
+    transitionRafRef.current = window.requestAnimationFrame(() => {
+      transitionRafRef.current = undefined
+      transitionRaf2Ref.current = window.requestAnimationFrame(() => {
+        transitionRaf2Ref.current = undefined
+        if (appEl.dataset.androidTransition !== 'exit-prepare') return
+        appEl.dataset.androidTransition = 'exit'
+        onMainTransitionEnd(280, () => {
+          exitingToHomeRef.current = false
+          if (pathnameRef.current !== '/home') {
+            navigate('/home')
+          } else {
+            clearAndroidTransitionState()
+          }
+        })
+      })
+    })
+  }
+
+  useEffect(() => {
+    if (platform !== 'android') return
+    prevPathnameRef.current = location.pathname
+    const query = window.matchMedia('(max-width: 720px)')
+    const onChange = (): void => setIsAndroidNarrow(query.matches)
+    onChange()
+    query.addEventListener('change', onChange)
+    window.addEventListener('resize', onChange)
+    const onNavigateHome = (): void => {
+      navigateHomeWithTransition()
+    }
+    window.addEventListener('sparkle-navigate-home', onNavigateHome)
+    return () => {
+      clearAndroidTransitionState()
+      query.removeEventListener('change', onChange)
+      window.removeEventListener('resize', onChange)
+      window.removeEventListener('sparkle-navigate-home', onNavigateHome)
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    if (platform !== 'android') return
+    const prev = prevPathnameRef.current || location.pathname
+    const curr = location.pathname
+    prevPathnameRef.current = curr
+    if (!isAndroidNarrow) {
+      clearAndroidTransitionState()
+      return
+    }
+    if (prev === '/home' && curr !== '/home') {
+      const active = document.activeElement
+      if (active instanceof HTMLElement && active.closest('.sparkle-sidebar')) {
+        active.blur()
+      }
+    }
+    if (curr === '/home') {
+      clearAndroidTransitionState()
+      return
+    }
+    if (prev === curr || isReducedMotion()) {
+      clearAndroidTransitionState()
+      return
+    }
+    const appEl = appRef.current
+    if (!appEl) return
+    clearAndroidTransitionState()
+    appEl.dataset.androidTransition = 'enter-prepare'
+    transitionRafRef.current = window.requestAnimationFrame(() => {
+      transitionRafRef.current = undefined
+      transitionRaf2Ref.current = window.requestAnimationFrame(() => {
+        transitionRaf2Ref.current = undefined
+        if (appEl.dataset.androidTransition !== 'enter-prepare') return
+        appEl.dataset.androidTransition = 'enter'
+        onMainTransitionEnd(320, () => {
+          if (appEl.dataset.androidTransition === 'enter') {
+            delete appEl.dataset.androidTransition
+          }
+        })
+      })
+    })
+  }, [isAndroidNarrow, location.pathname, disableAnimation])
+
+  useEffect(() => {
+    if (platform !== 'android') return
+    if (location.pathname !== '/home' && location.pathname !== '/') {
+      lastDetailRouteRef.current = location.pathname
+    }
+  }, [location.pathname])
+
+  useEffect(() => {
+    if (platform === 'android' && !isAndroidNarrow && location.pathname === '/home') {
+      navigate(lastDetailRouteRef.current, { replace: true })
+    }
+  }, [isAndroidNarrow, location.pathname])
+
+  useEffect(() => {
+    if (platform !== 'android') return
+    window.dispatchEvent(new Event('sparkle-back-state-change'))
+    window.sparkleBack = (): boolean => {
+      if (window.__sparkleDismissOverlay?.()) {
+        return true
+      }
+      if (isAndroidNarrowRef.current) {
+        if (pathnameRef.current !== '/home') {
+          navigateHomeWithTransition()
+          return true
+        }
+        return false
+      }
+      if (pathnameRef.current !== '/proxies') {
+        navigate('/proxies')
+        return true
+      }
+      return false
+    }
+    return () => {
+      delete window.sparkleBack
+    }
+  }, [isAndroidNarrow, location.pathname])
 
   const setTitlebar = (): void => {
     if (!useWindowFrame && platform !== 'darwin') {
@@ -249,7 +464,18 @@ const App: React.FC = () => {
   }
 
   return (
-    <div className={`w-full h-screen flex ${resizing ? 'cursor-ew-resize' : ''}`}>
+    <div
+      ref={platform === 'android' ? appRef : undefined}
+      data-android-layout={
+        platform === 'android' ? (isAndroidNarrow ? 'narrow' : 'wide') : undefined
+      }
+      data-android-home={
+        platform === 'android' && isAndroidNarrow && location.pathname === '/home'
+          ? 'true'
+          : undefined
+      }
+      className={`${platform === 'android' ? 'sparkle-app ' : ''}w-full h-screen flex ${resizing ? 'cursor-ew-resize' : ''}`}
+    >
       <Suspense fallback={null}>
         {showQuitConfirm && (
           <ConfirmModal
@@ -324,8 +550,8 @@ const App: React.FC = () => {
         )}
       </Suspense>
       <div
-        style={{ width: siderWidthValue }}
-        className="relative z-20 h-full shrink-0"
+        style={{ width: effectiveSiderWidth }}
+        className={`${platform === 'android' ? 'sparkle-sidebar ' : ''}relative z-20 h-full shrink-0`}
         onPointerEnter={(event) => {
           if (event.pointerType === 'touch' || !siderCollapsed || resizing) return
           siderPointerInsideRef.current = true
@@ -396,7 +622,7 @@ const App: React.FC = () => {
         ) : (
           <div
             style={{ width: displayedSiderWidth }}
-            className="side h-full overflow-y-auto no-scrollbar"
+            className={`side h-full ${platform === 'android' ? 'sparkle-sider-layout flex flex-col overflow-hidden' : 'overflow-y-auto no-scrollbar'}`}
           >
             <div
               className={`app-drag sticky top-0 z-40 ${disableAnimation ? 'bg-background/95 backdrop-blur-sm' : 'bg-transparent backdrop-blur'} h-12.25`}
@@ -415,26 +641,46 @@ const App: React.FC = () => {
                     />
                   </Suspense>
                 )}
-                <Button
-                  size="sm"
-                  isIconOnly
-                  onPress={() => {
-                    navigate('/settings')
-                  }}
-                  variant={location.pathname.includes('/settings') ? 'primary' : 'ghost'}
-                  data-color={location.pathname.includes('/settings') ? 'primary' : 'default'}
-                  className="app-nodrag"
-                >
-                  <IoSettings className="text-[20px]" />
-                </Button>
+                {(() => {
+                  const settingsSelected =
+                    location.pathname.includes('/settings') &&
+                    !(platform === 'android' && isAndroidNarrow)
+                  return (
+                    <Button
+                      size="sm"
+                      isIconOnly
+                      onPress={() => {
+                        navigate('/settings')
+                      }}
+                      variant={settingsSelected ? 'primary' : 'ghost'}
+                      data-color={settingsSelected ? 'primary' : 'default'}
+                      className="app-nodrag"
+                    >
+                      <IoSettings className="text-[20px]" />
+                    </Button>
+                  )
+                })()}
               </div>
             </div>
-            <div className="mt-2 mx-2">
-              <OutboundModeSwitcher />
-            </div>
-            <Suspense fallback={null}>
-              <SiderCards />
-            </Suspense>
+            {platform === 'android' ? (
+              <div className="sparkle-sider-content flex-1 min-h-0 overflow-y-auto no-scrollbar">
+                <div className="mt-2 mx-2">
+                  <OutboundModeSwitcher />
+                </div>
+                <Suspense fallback={null}>
+                  <SiderCards />
+                </Suspense>
+              </div>
+            ) : (
+              <>
+                <div className="mt-2 mx-2">
+                  <OutboundModeSwitcher />
+                </div>
+                <Suspense fallback={null}>
+                  <SiderCards />
+                </Suspense>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -464,7 +710,8 @@ const App: React.FC = () => {
       </div>
       <Separator orientation="vertical" />
       <div
-        style={{ width: `calc(100% - ${siderWidthValue + 1}px)` }}
+        ref={platform === 'android' ? mainRef : undefined}
+        style={{ width: `calc(100% - ${effectiveSiderWidth + 1}px)` }}
         className="main relative z-0 grow h-full overflow-y-auto"
       >
         <Suspense fallback={null}>{page}</Suspense>

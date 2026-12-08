@@ -1,4 +1,4 @@
-import { Button, Spinner, Tooltip } from '@heroui/react'
+import { Button, Spinner } from '@heroui/react'
 
 import SettingCard from '../base/base-setting-card'
 import SettingItem from '../base/base-setting-item'
@@ -12,8 +12,8 @@ import {
 } from '@renderer/utils/ipc'
 import { useState, useEffect } from 'react'
 import UpdaterDrawer from '../updater/updater-drawer'
-import { version } from '@renderer/utils/init'
-import { IoIosHelpCircle } from 'react-icons/io'
+import { isAndroid, version } from '@renderer/utils/init'
+import HelpTooltip from '../base/help-tooltip'
 import { startTour } from '@renderer/utils/driver'
 import { useNavigate } from 'react-router-dom'
 import ConfirmModal from '../base/base-confirm'
@@ -102,7 +102,7 @@ const Actions: React.FC = () => {
         />
       )}
       <SettingCard>
-        <SettingItem compatKey="legacy" title="打开引导页面" divider>
+        <SettingItem desktopOnly compatKey="legacy" title="打开引导页面" divider>
           <Button
             size="sm"
             onPress={() => startTour(navigate)}
@@ -153,14 +153,7 @@ const Actions: React.FC = () => {
         <SettingItem
           compatKey="legacy"
           title="重置软件"
-          actions={
-            <Tooltip delay={0}>
-              <Button isIconOnly size="sm" variant="ghost" data-color="default">
-                <IoIosHelpCircle className="text-lg" />
-              </Button>
-              <Tooltip.Content>{'删除所有配置，将软件恢复初始状态'}</Tooltip.Content>
-            </Tooltip>
-          }
+          actions={<HelpTooltip content="删除所有配置，将软件恢复初始状态" />}
           divider
         >
           <Button
@@ -176,12 +169,7 @@ const Actions: React.FC = () => {
           compatKey="legacy"
           title="清除缓存"
           actions={
-            <Tooltip delay={0}>
-              <Button isIconOnly size="sm" variant="ghost" data-color="default">
-                <IoIosHelpCircle className="text-lg" />
-              </Button>
-              <Tooltip.Content>{'清除软件渲染进程缓存'}</Tooltip.Content>
-            </Tooltip>
+            <HelpTooltip content={isAndroid ? '清除应用本地缓存' : '清除软件渲染进程缓存'} />
           }
           divider
         >
@@ -198,12 +186,13 @@ const Actions: React.FC = () => {
           compatKey="legacy"
           title="创建堆快照"
           actions={
-            <Tooltip delay={0}>
-              <Button isIconOnly size="sm" variant="ghost" data-color="default">
-                <IoIosHelpCircle className="text-lg" />
-              </Button>
-              <Tooltip.Content>{'创建主进程堆快照，用于排查内存问题'}</Tooltip.Content>
-            </Tooltip>
+            <HelpTooltip
+              content={
+                isAndroid
+                  ? '创建 Android 堆快照并导出，用于排查内存问题'
+                  : '创建主进程堆快照，用于排查内存问题'
+              }
+            />
           }
           divider
         >
@@ -217,16 +206,10 @@ const Actions: React.FC = () => {
           </Button>
         </SettingItem>
         <SettingItem
+          desktopOnly
           compatKey="legacy"
           title="保留内核退出"
-          actions={
-            <Tooltip delay={0}>
-              <Button isIconOnly size="sm" variant="ghost" data-color="default">
-                <IoIosHelpCircle className="text-lg" />
-              </Button>
-              <Tooltip.Content>{'完全退出软件，只保留内核进程'}</Tooltip.Content>
-            </Tooltip>
-          }
+          actions={<HelpTooltip content="完全退出软件，只保留内核进程" />}
           divider
         >
           <Button size="sm" onPress={quitWithoutCore} variant="primary" data-color="default">

@@ -28,6 +28,7 @@ import { IoIosArrowBack } from 'react-icons/io'
 import { MdDoubleArrow, MdOutlineSpeed, MdTune } from 'react-icons/md'
 import { useGroups } from '@renderer/hooks/use-groups'
 import CollapseInput from '@renderer/components/base/collapse-input'
+import { platform } from '@renderer/utils/init'
 import { includesIgnoreCase } from '@renderer/utils/includes'
 import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-config'
 import { runDelayTestsWithConcurrency } from '@renderer/utils/delay-test'
@@ -435,7 +436,9 @@ const Proxies: React.FC = () => {
   )
 
   const calcCols = useCallback((): number => {
-    if (window.matchMedia('(min-width: 1536px)').matches) {
+    if (platform === 'android' && !window.matchMedia('(min-width: 640px)').matches) {
+      return 1
+    } else if (window.matchMedia('(min-width: 1536px)').matches) {
       return 5
     } else if (window.matchMedia('(min-width: 1280px)').matches) {
       return 4

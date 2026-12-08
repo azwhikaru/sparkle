@@ -4,6 +4,7 @@ import relativeTime from 'dayjs/plugin/relativeTime'
 import 'dayjs/locale/zh-cn'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { platform } from '@renderer/utils/init'
 
 dayjs.extend(relativeTime)
 dayjs.locale('zh-cn')
@@ -33,7 +34,10 @@ const RuleDetailTooltip: React.FC<Props> = ({ rule, anchorEl, visible }) => {
     const rect = anchorEl.getBoundingClientRect()
     const vw = window.innerWidth
     const side: 'right' | 'left' = rect.right + TOOLTIP_WIDTH + 14 <= vw ? 'right' : 'left'
-    const left = side === 'right' ? rect.right + 6 : rect.left - TOOLTIP_WIDTH - 6
+    let left = side === 'right' ? rect.right + 6 : rect.left - TOOLTIP_WIDTH - 6
+    if (platform === 'android') {
+      left = Math.max(8, Math.min(vw - TOOLTIP_WIDTH - 8, left))
+    }
     setPos({ top: rect.top, left, side })
     setFinalTop(null)
   }, [anchorEl, visible])

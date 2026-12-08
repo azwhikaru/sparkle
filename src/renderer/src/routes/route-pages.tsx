@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { onInitialContentReady } from '@renderer/utils/startup'
-import { supportsGateway } from '@renderer/utils/init'
+import { supportsGateway, isAndroid } from '@renderer/utils/init'
 import { createPreloadablePage } from './preloadable-page'
 
 const OverridePage = createPreloadablePage(() => import('@renderer/pages/override'))
@@ -59,8 +59,8 @@ const remainingPageLoaders: Array<() => Promise<unknown>> = [
   LogsPage.preload,
   SubStorePage.preload
 ]
-const routePreloadStartDelay = 1000
-const routePreloadInterval = 250
+const routePreloadStartDelay = isAndroid ? 200 : 1000
+const routePreloadInterval = isAndroid ? 40 : 250
 let remainingPagesPromise: Promise<void> | undefined
 
 function waitForIdle(): Promise<void> {

@@ -15,6 +15,7 @@ import React, { useEffect, useState } from 'react'
 import { HiExternalLink } from 'react-icons/hi'
 import { IoMdCloudDownload } from 'react-icons/io'
 import { notify } from '@renderer/utils/notification'
+import { isAndroid } from '@renderer/utils/init'
 
 const SubStore: React.FC = () => {
   const { appConfig } = useAppConfig()
@@ -22,9 +23,11 @@ const SubStore: React.FC = () => {
   const [backendPort, setBackendPort] = useState<number | undefined>()
   const [frontendPort, setFrontendPort] = useState<number | undefined>()
   const [isUpdating, setIsUpdating] = useState(false)
+  const [androidUrl, setAndroidUrl] = useState<string>()
   const getPort = async (): Promise<void> => {
     setBackendPort(await subStorePort())
     setFrontendPort(await subStoreFrontendPort())
+    if (isAndroid) setAndroidUrl(await window.electron.ipcRenderer.invoke('androidSubstoreUrl'))
   }
   useEffect(() => {
     getPort()
@@ -79,7 +82,7 @@ const SubStore: React.FC = () => {
               size="sm"
               onPress={() => {
                 open(
-                  `http://127.0.0.1:${frontendPort}?api=${useCustomSubStore ? customSubStoreUrl : `http://127.0.0.1:${backendPort}`}`
+                  androidUrl || `http://127.0.0.1:${frontendPort}?api=${useCustomSubStore ? customSubStoreUrl : `http://127.0.0.1:${backendPort}`}`
                 )
               }}
               variant="ghost"
@@ -94,7 +97,7 @@ const SubStore: React.FC = () => {
         <iframe
           className="w-full h-full"
           allow="clipboard-write; clipboard-read"
-          src={`http://127.0.0.1:${frontendPort}?api=${useCustomSubStore ? customSubStoreUrl : `http://127.0.0.1:${backendPort}`}`}
+          src={androidUrl || `http://127.0.0.1:${frontendPort}?api=${useCustomSubStore ? customSubStoreUrl : `http://127.0.0.1:${backendPort}`}`}
         />
       </BasePage>
     </>

@@ -1,7 +1,7 @@
 import { useLayoutEffect, type ReactNode } from 'react'
 import { Navigate } from 'react-router-dom'
 import { markInitialContentPartReady } from '@renderer/utils/startup'
-import { supportsGateway } from '@renderer/utils/init'
+import { isAndroid, supportsGateway } from '@renderer/utils/init'
 import {
   Connections,
   DNS,
@@ -35,7 +35,14 @@ function startupRoute(element: ReactNode): ReactNode {
   return <StartupRoute>{element}</StartupRoute>
 }
 
+const isAndroidNarrowInitial = (): boolean =>
+  isAndroid && window.matchMedia('(max-width: 720px)').matches
+
 const routes = [
+  {
+    path: '/home',
+    element: startupRoute(isAndroid ? null : <Navigate to="/proxies" replace />)
+  },
   {
     path: '/gateway',
     element: startupRoute(supportsGateway ? <Gateway /> : <Navigate to="/proxies" replace />)
@@ -46,7 +53,9 @@ const routes = [
   },
   {
     path: '/sysproxy',
-    element: startupRoute(<Sysproxy />)
+    element: startupRoute(
+      isAndroid ? <Navigate to={isAndroidNarrowInitial() ? '/home' : '/proxies'} replace /> : <Sysproxy />
+    )
   },
   {
     path: '/tun',
@@ -106,7 +115,7 @@ const routes = [
   },
   {
     path: '/',
-    element: <Navigate to="/proxies" />
+    element: <Navigate to={isAndroidNarrowInitial() ? '/home' : '/proxies'} replace={isAndroid} />
   }
 ]
 

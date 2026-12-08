@@ -1,4 +1,4 @@
-import { Button, Tooltip, Spinner, Select, Switch, Tabs, ListBox } from '@heroui/react'
+import { Button, Spinner, Select, Switch, Tabs, ListBox } from '@heroui/react'
 
 import React, { useEffect, useState, useRef } from 'react'
 import SettingCard from '../base/base-setting-card'
@@ -24,7 +24,8 @@ import {
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { platform } from '@renderer/utils/init'
 import { useTheme } from 'next-themes'
-import { IoIosHelpCircle, IoMdCloudDownload } from 'react-icons/io'
+import { IoMdCloudDownload } from 'react-icons/io'
+import HelpTooltip from '../base/help-tooltip'
 import { MdEditDocument } from 'react-icons/md'
 import CSSEditorModal from './css-editor-modal'
 import TrayIconCropModal from './tray-icon-crop-modal'
@@ -105,14 +106,13 @@ const AppearanceConfig: React.FC = () => {
           compatKey="legacy"
           title="显示悬浮窗"
           actions={
-            <Tooltip delay={0}>
-              <Button isIconOnly size="sm" variant="ghost" data-color="default">
-                <IoIosHelpCircle className="text-lg" />
-              </Button>
-              <Tooltip.Content>
-                {'未禁用 GPU 加速的情况下，悬浮窗可能会导致应用崩溃'}
-              </Tooltip.Content>
-            </Tooltip>
+            <HelpTooltip
+              content={
+                platform === 'android'
+                  ? '开启后在屏幕上显示实时网速悬浮窗，需要授予悬浮窗权限'
+                  : '未禁用 GPU 加速的情况下，悬浮窗可能会导致应用崩溃'
+              }
+            />
           }
           divider
         >
@@ -127,7 +127,17 @@ const AppearanceConfig: React.FC = () => {
 
               setLocalShowFloating(v)
               if (v) {
-                await showFloatingWindow()
+                if (platform === 'android') {
+                  try {
+                    await showFloatingWindow()
+                  } catch (error) {
+                    setLocalShowFloating(false)
+                    notify(error, { variant: 'danger' })
+                    return
+                  }
+                } else {
+                  await showFloatingWindow()
+                }
                 timeoutRef.current = setTimeout(async () => {
                   await patchAppConfig({ showFloatingWindow: v })
                   timeoutRef.current = null
@@ -165,7 +175,7 @@ const AppearanceConfig: React.FC = () => {
                 </Switch.Content>
               </Switch>
             </SettingItem>
-            <SettingItem compatKey="legacy" title="禁用托盘图标" divider>
+            <SettingItem desktopOnly compatKey="legacy" title="禁用托盘图标" divider>
               <Switch
                 size="sm"
                 isSelected={disableTray}
@@ -189,20 +199,13 @@ const AppearanceConfig: React.FC = () => {
           </>
         )}
         {!disableTray && (
-          <SettingItem
+          <SettingItem desktopOnly
             compatKey="legacy"
             title="自定义托盘图标"
             actions={
-              <Tooltip delay={0}>
-                <Button isIconOnly size="sm" variant="ghost" data-color="default">
-                  <IoIosHelpCircle className="text-lg" />
-                </Button>
-                <Tooltip.Content>
-                  {
-                    '设置后托盘会使用此图标；开启网速显示时会与网速合成。PNG、JPG、WebP 会先裁剪后保存。'
-                  }
-                </Tooltip.Content>
-              </Tooltip>
+              <HelpTooltip
+                content="设置后托盘会使用此图标；开启网速显示时会与网速合成。PNG、JPG、WebP 会先裁剪后保存。"
+              />
             }
             divider
           >
@@ -251,7 +254,7 @@ const AppearanceConfig: React.FC = () => {
         )}
         {platform !== 'linux' && (
           <>
-            <SettingItem compatKey="legacy" title="托盘菜单显示节点信息" divider>
+            <SettingItem desktopOnly compatKey="legacy" title="托盘菜单显示节点信息" divider>
               <Switch
                 size="sm"
                 isSelected={proxyInTray}
@@ -268,7 +271,7 @@ const AppearanceConfig: React.FC = () => {
               </Switch>
             </SettingItem>
             {proxyInTray && (
-              <SettingItem compatKey="legacy" title="托盘菜单节点延迟显示方式" divider>
+              <SettingItem desktopOnly compatKey="legacy" title="托盘菜单节点延迟显示方式" divider>
                 <Tabs
                   selectedKey={trayProxyDelayLayout}
                   onSelectionChange={async (v) => {
@@ -296,7 +299,7 @@ const AppearanceConfig: React.FC = () => {
                 </Tabs>
               </SettingItem>
             )}
-            <SettingItem
+            <SettingItem desktopOnly
               compatKey="legacy"
               title={`${platform === 'win32' ? '任务栏' : '状态栏'}显示网速信息`}
               divider
@@ -321,7 +324,7 @@ const AppearanceConfig: React.FC = () => {
         )}
         {platform === 'darwin' && (
           <>
-            <SettingItem compatKey="legacy" title="显示 Dock 图标" divider>
+            <SettingItem desktopOnly compatKey="legacy" title="显示 Dock 图标" divider>
               <Switch
                 size="sm"
                 isSelected={useDockIcon}
@@ -340,7 +343,7 @@ const AppearanceConfig: React.FC = () => {
             </SettingItem>
           </>
         )}
-        <SettingItem compatKey="legacy" title="使用系统标题栏" divider>
+        <SettingItem desktopOnly compatKey="legacy" title="使用系统标题栏" divider>
           <Switch
             size="sm"
             isSelected={useWindowFrame}
@@ -358,18 +361,13 @@ const AppearanceConfig: React.FC = () => {
           </Switch>
         </SettingItem>
         {useWindowFrame && (
-          <SettingItem
+          <SettingItem desktopOnly
             compatKey="legacy"
             title="启用窗口拖动区域"
             actions={
-              <Tooltip delay={0}>
-                <Button isIconOnly size="sm" variant="ghost" data-color="default">
-                  <IoIosHelpCircle className="text-lg" />
-                </Button>
-                <Tooltip.Content>
-                  {'让应用内页面标题的空白区域可用于拖动窗口，适用于系统未提供可拖动标题栏的环境。'}
-                </Tooltip.Content>
-              </Tooltip>
+              <HelpTooltip
+                content="让应用内页面标题的空白区域可用于拖动窗口，适用于系统未提供可拖动标题栏的环境。"
+              />
             }
             divider
           >

@@ -17,6 +17,7 @@ import { ageIdentityToRecipient, generateAgeKeyPair, restartCore } from '@render
 import { MdDeleteForever } from 'react-icons/md'
 import { FaPlus } from 'react-icons/fa6'
 import { IoIosHelpCircle } from 'react-icons/io'
+import HelpTooltip from '../base/help-tooltip'
 import { BiCopy, BiHide, BiShow } from 'react-icons/bi'
 import { LuArrowRight, LuRefreshCw } from 'react-icons/lu'
 import { notify } from '@renderer/utils/notification'
@@ -466,8 +467,9 @@ const EditInfoModal: React.FC<Props> = (props) => {
                     />,
                     {
                       actions: values.locked ? (
-                        <Tooltip delay={0}>
-                          <Tooltip.Trigger>
+                        <HelpTooltip
+                          content="当前更新间隔由远程管理"
+                          trigger={
                             <button
                               type="button"
                               aria-label="说明"
@@ -475,9 +477,8 @@ const EditInfoModal: React.FC<Props> = (props) => {
                             >
                               <IoIosHelpCircle className="text-lg" />
                             </button>
-                          </Tooltip.Trigger>
-                          <Tooltip.Content>当前更新间隔由远程管理</Tooltip.Content>
-                        </Tooltip>
+                          }
+                        />
                       ) : undefined
                     }
                   )}

@@ -49,7 +49,7 @@ const EnvSetting: React.FC = () => {
           </Switch.Content>
         </Switch>
       </SettingItem>
-      <SettingItem compatKey="legacy" title="禁用内置 CA" divider>
+      <SettingItem compatKey="legacy" title="禁用内置 CA" divider={platform !== 'android'}>
         <Switch
           size="sm"
           isSelected={disableEmbedCA}
@@ -65,7 +65,7 @@ const EnvSetting: React.FC = () => {
           </Switch.Content>
         </Switch>
       </SettingItem>
-      <SettingItem compatKey="legacy" title="禁用回环检测" divider>
+      <SettingItem desktopOnly compatKey="legacy" title="禁用回环检测" divider>
         <Switch
           size="sm"
           isSelected={disableLoopbackDetector}
@@ -99,7 +99,7 @@ const EnvSetting: React.FC = () => {
           </Switch>
         </SettingItem>
       )}
-      <SettingItem compatKey="legacy" title="可信路径">
+      <SettingItem desktopOnly compatKey="legacy" title="可信路径">
         {safePathsInput.join('') != safePaths.join('') && (
           <Button
             size="sm"
@@ -113,11 +113,11 @@ const EnvSetting: React.FC = () => {
           </Button>
         )}
       </SettingItem>
-      <EditableList
+      {platform !== 'android' && <EditableList
         items={safePathsInput}
         onChange={(items) => setSafePathsInput(items as string[])}
         divider={false}
-      />{' '}
+      />}{' '}
     </SettingCard>
   )
 }

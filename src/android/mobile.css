@@ -1,0 +1,653 @@
+/* Keep Sparkle's components and visual styles; change only layout and touch/motion feel on Android. */
+html[data-platform='android'],
+html[data-platform='android'] body,
+html[data-platform='android'] #root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+html[data-platform='android'] {
+  --android-ease: cubic-bezier(0.2, 0, 0, 1);
+  --android-enter-ease: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --android-exit-ease: cubic-bezier(0.3, 0, 0.8, 0.15);
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+html[data-platform='android'] #root {
+  box-sizing: border-box;
+  padding-top: var(--android-inset-top, 0px);
+  padding-bottom: var(--android-inset-bottom, 0px);
+  background-color: var(--custom-main-background, var(--background));
+}
+html[data-platform='android'] .sparkle-app {
+  height: 100%;
+}
+html[data-platform='android'] .sparkle-app > .main {
+  overflow: hidden;
+}
+html[data-platform='android'] .sparkle-app > .sider-resize-handle,
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'] > [role='separator'] {
+  display: none;
+}
+html[data-platform='android'] .sparkle-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+html[data-platform='android'] .sparkle-page-header {
+  position: relative;
+  z-index: 50;
+  flex: 0 0 49px;
+  background-color: var(--custom-main-background, var(--background));
+  backdrop-filter: none;
+}
+html[data-platform='android'] .sparkle-sidebar > .side {
+  background-color: var(--background);
+}
+html[data-platform='android'] .sparkle-sidebar .sticky {
+  position: relative;
+  flex: 0 0 49px;
+  z-index: 40;
+  backdrop-filter: none;
+}
+html[data-platform='android'] .sider-rail::before {
+  backdrop-filter: none;
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'] .sparkle-sidebar .sticky {
+  border-bottom: 1px solid var(--border);
+}
+html[data-platform='android'] .sparkle-page-content .sticky {
+  background-color: var(--custom-main-background, var(--background));
+  backdrop-filter: none;
+}
+html[data-platform='android'] .sparkle-page-content {
+  position: relative;
+  z-index: 0;
+  isolation: isolate;
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+}
+/* Prevent fixed 100vh containers from overflowing .sparkle-page-content by system insets. */
+html[data-platform='android'] .sparkle-page-content:has(> .h-\[calc\(100vh-50px\)\]),
+html[data-platform='android'] .sparkle-page-content:has(> .h-\[calc\(100vh-100px\)\]) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+html[data-platform='android'] .sparkle-page-content > .h-\[calc\(100vh-50px\)\],
+html[data-platform='android'] .sparkle-page-content > .h-\[calc\(100vh-100px\)\] {
+  height: auto !important;
+  flex: 1 1 0;
+  min-height: 0;
+}
+/* Keep Pre/PostProxy pages scrollable when the IME keyboard shrinks available height. */
+html[data-platform='android'] .sparkle-page-content.overflow-hidden:has(.monaco-editor),
+html[data-platform='android'] .sparkle-page-content.overflow-hidden:has(> .flex.h-full.min-h-0.flex-col) {
+  overflow-y: auto !important;
+}
+html[data-platform='android'] .sparkle-page-content > .flex.h-full.min-h-0.flex-col .flex-1:has(.monaco-editor) {
+  min-height: 220px;
+}
+html[data-platform='android'] .sparkle-page-content .monaco-editor {
+  max-width: 100%;
+  overflow: hidden;
+}
+
+/* Toast region offset below status bar & page header. */
+html[data-platform='android'] .toast-region:is(.toast-region--top, .toast-region--top-start, .toast-region--top-end) {
+  top: calc(var(--android-inset-top, 0px) + 56px) !important;
+}
+
+html[data-platform='android'] .setting-item--legacy {
+  height: auto;
+  min-height: 40px;
+  gap: 8px;
+  align-items: center;
+}
+html[data-platform='android'] .setting-item--legacy > :first-child {
+  min-width: 0;
+}
+html[data-platform='android'] .setting-item--legacy h4 {
+  white-space: normal;
+  line-height: 1.4;
+}
+html[data-platform='android'] .setting-item--legacy > :last-child:not(:first-child) {
+  max-width: 65%;
+}
+/* Never show dangling trailing separators when following desktopOnly items are hidden. */
+html[data-platform='android'] :is(.card__content, .accordion__body-inner) > .separator:last-child {
+  display: none;
+}
+
+/* Keep touch scrolling while removing desktop-style scrollbar tracks and thumbs. */
+html[data-platform='android'],
+html[data-platform='android'] * {
+  scrollbar-width: none !important;
+}
+html[data-platform='android']::-webkit-scrollbar,
+html[data-platform='android'] *::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+html[data-platform='android'] .monaco-scrollable-element > .scrollbar {
+  display: none !important;
+}
+html[data-platform='android'][data-overlay='true'],
+html[data-platform='android'][data-overlay='true'] body,
+html[data-platform='android'][data-overlay='true'] #root {
+  background: transparent;
+}
+html[data-platform='android'] [style*='proxy-row-in'] {
+  animation: none !important;
+}
+html[data-platform='android'] :is(.modal__backdrop, .drawer__backdrop, .drawer__content) {
+  top: var(--android-inset-top, 0px);
+  bottom: var(--android-inset-bottom, 0px);
+  height: calc(100% - var(--android-inset-top, 0px) - var(--android-inset-bottom, 0px));
+}
+html[data-platform='android'] :is(.modal__backdrop--blur, .drawer__backdrop--blur) {
+  backdrop-filter: none;
+  background: rgb(0 0 0 / 32%);
+}
+html[data-platform='android'] .modal__container {
+  height: 100%;
+  max-height: 100%;
+  padding: 12px;
+  justify-content: center;
+}
+html[data-platform='android'] .modal__dialog,
+html[data-platform='android'] .modal__dialog[data-placement='auto'],
+html[data-platform='android'] .modal__dialog[data-placement='bottom'] {
+  margin-block: auto !important;
+  max-height: 100%;
+}
+html[data-platform='android'] .modal__container[data-entering='true'],
+html[data-platform='android'] .modal__container[data-entering='true'][data-placement='auto'] {
+  animation: android-dialog-enter 200ms var(--android-enter-ease) !important;
+}
+html[data-platform='android'] .modal__container[data-exiting='true'],
+html[data-platform='android'] .modal__container[data-exiting='true'][data-placement='auto'] {
+  animation: android-dialog-exit 140ms var(--android-exit-ease) !important;
+}
+html[data-platform='android'] .drawer__content {
+  --drawer-enter-duration: 220ms;
+  --drawer-exit-duration: 160ms;
+  --drawer-enter-ease: var(--android-enter-ease);
+  --drawer-exit-ease: var(--android-exit-ease);
+}
+
+/* Tactile tap & click responsiveness without color flash on touchscreens. */
+html[data-platform='android'] :is(
+  button,
+  a,
+  [role='button'],
+  [role='switch'],
+  [role='tab'],
+  .button,
+  .card[data-pressable='true'],
+  .sider-card
+) {
+  touch-action: manipulation;
+}
+html[data-platform='android'] :is(.button, .card[data-pressable='true']) {
+  transition: transform 100ms var(--android-ease);
+}
+html[data-platform='android'] :is(.button, .card[data-pressable='true']):not(:disabled):not([aria-disabled='true']):is(:active, [data-pressed='true']) {
+  transform: scale(0.97);
+}
+html[data-platform='android'] :is(.switch__thumb, .switch__control, .tabs__indicator) {
+  transition-duration: 140ms;
+  transition-timing-function: var(--android-ease);
+}
+
+/* Remove hover/active color changes on touchscreens (preserve only for hover-capable pointers). */
+@media (hover: none) {
+  html[data-platform='android'] .button {
+    --button-bg-hover: var(--button-bg);
+    --button-bg-pressed: var(--button-bg);
+  }
+  html[data-platform='android'] .button:not(:disabled):not([aria-disabled='true']):is(:hover, :active, [data-hovered='true'], [data-pressed='true']) {
+    background-color: var(--button-bg);
+    opacity: 1;
+  }
+  html[data-platform='android'] .card.hover\:bg-primary\/30:not(.bg-primary):not(.bg-primary\/30):not(.bg-secondary\/30):is(:hover, :active, [data-hovered='true'], [data-pressed='true']) {
+    background-color: var(--surface) !important;
+  }
+  html[data-platform='android'] .switch {
+    --switch-control-bg-hover: var(--switch-control-bg);
+    --switch-control-bg-pressed: var(--switch-control-bg);
+    --switch-control-bg-checked-hover: var(--switch-control-bg-checked);
+  }
+  html[data-platform='android'] :is(.input, .input-group, .select__trigger) {
+    --field-hover: var(--field-background);
+    --default-hover: var(--field-background);
+  }
+  html[data-platform='android'] .select__trigger:is(:hover, :active, [data-hover='true'], [data-hovered='true'], [data-pressed='true']) {
+    background-color: var(--field-background);
+  }
+  html[data-platform='android'] .input-group.bg-transparent.hover\:bg-content2:is(:hover, :active) {
+    background-color: transparent;
+  }
+  html[data-platform='android'] .sider-item:not(.bg-primary):is(:hover, :active, [data-hovered='true'], [data-pressed='true']) {
+    background-color: transparent;
+  }
+  html[data-platform='android'] :is(.list-box-item, .menu-item):not([data-selected='true']):is(:hover, :active, [data-hovered='true'], [data-pressed='true']) {
+    background-color: transparent;
+  }
+  html[data-platform='android'] .app-dropdown-item[data-color='danger']:is(:hover, :active) {
+    background: transparent;
+    color: inherit;
+  }
+  html[data-platform='android'] .accordion__trigger:is(:hover, :active, [data-hovered='true'], [data-pressed='true']) {
+    background-color: transparent;
+  }
+  html[data-platform='android'] .close-button:is(:hover, :active, [data-hovered='true'], [data-pressed='true']) {
+    background-color: transparent;
+  }
+}
+
+@keyframes android-dialog-enter {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes android-dialog-exit {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(0.97); }
+}
+
+.mobile-page-back {
+  display: none;
+}
+
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'] {
+  position: relative;
+  overflow: hidden;
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'] .mobile-page-back {
+  display: inline-flex;
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'] .sparkle-sidebar {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  width: 100% !important;
+  max-width: 100%;
+  height: 100%;
+  contain: layout style paint;
+  visibility: hidden;
+  pointer-events: none;
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'] .sparkle-sidebar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  background: rgb(0 0 0 / 0.1);
+  pointer-events: none;
+  opacity: 0;
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'] .sparkle-sidebar > .side {
+  width: 100% !important;
+  max-width: 100%;
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'] .sparkle-sidebar .sparkle-sider-content {
+  padding-bottom: 12px;
+}
+/* Suppress blue active-route highlight on standalone home cards so enter/exit never flash blue. */
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'] .sparkle-sidebar .sider-cards .card.bg-primary {
+  background: var(--surface) !important;
+  color: var(--foreground) !important;
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'] .sparkle-sidebar .sider-cards .card.bg-primary .text-primary-foreground {
+  color: var(--foreground) !important;
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'] .sparkle-sidebar .sider-cards .card.bg-primary .chip.border-primary-foreground {
+  border-color: var(--accent) !important;
+  color: var(--accent) !important;
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'] .sparkle-sidebar .sider-cards .card.bg-primary .border-switch .border-primary-foreground {
+  border-color: transparent !important;
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'] .sparkle-sidebar .sider-cards .card.bg-primary .bg-primary-foreground {
+  background-color: var(--accent) !important;
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'] .sparkle-sidebar .sider-cards .card.bg-primary .bg-primary-foreground\/25 {
+  background-color: var(--default-200) !important;
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'] > .main {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100% !important;
+  height: 100%;
+  min-width: 0;
+  contain: layout style paint;
+  background-color: var(--custom-main-background, var(--background));
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'][data-android-home='true'] .sparkle-sidebar {
+  visibility: visible;
+  pointer-events: auto;
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'][data-android-home='true'] > .main {
+  display: none;
+}
+
+/* Narrow-screen opaque push/pop page transitions (GPU-composited transform/opacity only). */
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'][data-android-transition='enter-prepare'] .sparkle-sidebar {
+  visibility: visible;
+  pointer-events: none;
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'][data-android-transition='enter-prepare'] .sparkle-sidebar::after {
+  will-change: opacity;
+  opacity: 0;
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'][data-android-transition='enter-prepare'] > .main {
+  pointer-events: none;
+  will-change: transform;
+  transform: translate3d(100%, 0, 0);
+  border-left: 1px solid var(--border);
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'][data-android-transition='enter'] .sparkle-sidebar {
+  visibility: visible;
+  pointer-events: none;
+  will-change: transform;
+  transform: translate3d(-18%, 0, 0);
+  transition: transform 240ms var(--android-ease);
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'][data-android-transition='enter'] .sparkle-sidebar::after {
+  will-change: opacity;
+  opacity: 1;
+  transition: opacity 240ms var(--android-ease);
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'][data-android-transition='enter'] > .main {
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+  border-left: 1px solid var(--border);
+  transition: transform 240ms var(--android-ease);
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'][data-android-transition='exit-prepare'] .sparkle-sidebar {
+  visibility: visible;
+  pointer-events: none;
+  will-change: transform;
+  transform: translate3d(-18%, 0, 0);
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'][data-android-transition='exit-prepare'] .sparkle-sidebar::after {
+  will-change: opacity;
+  opacity: 1;
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'][data-android-transition='exit-prepare'] > .main {
+  pointer-events: none;
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+  border-left: 1px solid var(--border);
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'][data-android-transition='exit'] .sparkle-sidebar {
+  visibility: visible;
+  pointer-events: none;
+  will-change: transform;
+  transform: translate3d(0, 0, 0);
+  transition: transform 210ms var(--android-ease);
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'][data-android-transition='exit'] .sparkle-sidebar::after {
+  will-change: opacity;
+  opacity: 0;
+  transition: opacity 210ms var(--android-ease);
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='narrow'][data-android-transition='exit'] > .main {
+  pointer-events: none;
+  will-change: transform;
+  transform: translate3d(100%, 0, 0);
+  border-left: 1px solid var(--border);
+  transition: transform 210ms var(--android-ease);
+}
+
+html[data-platform='android'] .sparkle-app[data-android-layout='wide'] .sparkle-sidebar {
+  position: relative;
+  visibility: visible;
+  pointer-events: auto;
+  display: block;
+  height: 100%;
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='wide'] .sparkle-sidebar::after {
+  display: none;
+}
+html[data-platform='android'] .sparkle-app[data-android-layout='wide'] > .main {
+  position: relative;
+  min-width: 0;
+  flex: 1 1 0%;
+  width: auto !important;
+}
+
+@media (max-width: 720px) {
+  html[data-platform='android'] .sparkle-page-header .header .ml-2 {
+    margin-left: 2px;
+  }
+  html[data-platform='android'] .popover,
+  html[data-platform='android'] .popover__dialog {
+    max-width: calc(100vw - 24px);
+  }
+  html[data-platform='android'] [role='dialog']:not(.popover):not(.popover__dialog) {
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 24px);
+  }
+  /* Give code-editor modals full mobile width instead of leaving a 100px desktop margin. */
+  html[data-platform='android'] .modal__dialog.w-\[calc\(100\%-100px\)\] {
+    width: calc(100vw - 16px) !important;
+    max-width: calc(100vw - 16px) !important;
+  }
+  html[data-platform='android'] .modal__dialog:has(.modal__close-trigger) .modal__header {
+    padding-right: 44px;
+  }
+  html[data-platform='android'] .modal__header > .flex {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  html[data-platform='android'] .modal__header .modal__heading {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  html[data-platform='android'] .modal__header small {
+    margin-left: 0;
+    line-height: 1.4;
+  }
+  html[data-platform='android'] .modal__footer {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  /* Prevent EditInfoModal / RuleEditorModal fixed label columns from crushing inputs. */
+  html[data-platform='android'] .modal__body [style*='150px'] {
+    grid-template-columns: 100px minmax(0, 1fr) !important;
+    gap: 6px;
+  }
+  html[data-platform='android'] .modal__body [style*='124px'] {
+    grid-template-columns: 96px minmax(0, 1fr) !important;
+    gap: 6px;
+  }
+  /* Cap inline search expansion inside group headers on narrow phones. */
+  html[data-platform='android'] .sparkle-page-content .w-37\.5 {
+    max-width: min(132px, 38vw);
+  }
+  /* Keep ConnectionDetailModal labels legible when copy button appears on small screens. */
+  html[data-platform='android'] .modal__body .grid-cols-\[120px_auto_minmax\(0\,1fr\)\] {
+    grid-template-columns: 96px auto minmax(0, 1fr);
+    padding-left: 20px;
+  }
+  /* Prevent wide 4-tab controls inside drawers from overlapping compact setting labels. */
+  html[data-platform='android'] .setting-item--compact:has(.tabs__tab:nth-child(4)) {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+    padding-block: 6px;
+    gap: 6px;
+  }
+  html[data-platform='android'] .setting-item--compact:has(.tabs__tab:nth-child(4)) .setting-item__content {
+    justify-content: flex-start;
+  }
+  html[data-platform='android'] .setting-item--content-end .setting-item__content .tabs {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  html[data-platform='android'] .setting-item--compact .flex.items-center.gap-2 > .w-28 {
+    width: 5.25rem;
+    padding-inline: 6px;
+    gap: 4px;
+  }
+  /* Keep SettingItem rows single-line and readable on narrow screens. */
+  html[data-platform='android'] .setting-item--legacy > :first-child {
+    flex: 1 1 auto;
+  }
+  html[data-platform='android'] .setting-item--legacy > :first-child > div:last-child {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+  }
+  html[data-platform='android'] .setting-item--legacy > :first-child .button--icon-only.button--sm {
+    width: 1.75rem;
+    min-width: 1.75rem;
+    height: 1.75rem;
+  }
+  html[data-platform='android'] .setting-item--legacy > :last-child:not(:first-child) {
+    flex-shrink: 0;
+    min-width: 0;
+    max-width: 62%;
+  }
+  html[data-platform='android'] .setting-item--legacy > :is(.input, .input-group, .select, .flex):last-child:not(:first-child) {
+    max-width: 56%;
+  }
+  html[data-platform='android'] .setting-item--legacy > .flex:last-child:not(:first-child) {
+    align-items: center;
+  }
+  html[data-platform='android'] .setting-item--legacy > .flex:last-child:not(:first-child) > :is(.input, .input-group, .tooltip__trigger) {
+    min-width: 0;
+    flex: 1 1 0%;
+    width: auto !important;
+    max-width: 100%;
+  }
+  html[data-platform='android'] .setting-item--legacy > .flex:last-child:not(:first-child) > .tooltip__trigger > .input {
+    width: 100% !important;
+    min-width: 0;
+  }
+  html[data-platform='android'] .setting-item--legacy > .flex:last-child:not(:first-child) > .button.button--sm:not(.button--icon-only) {
+    flex-shrink: 0;
+    min-width: 2.75rem;
+    padding-inline: 0.5rem;
+    margin-right: 4px;
+  }
+  html[data-platform='android'] .setting-item--legacy > .flex.text-foreground-500:last-child {
+    max-width: none;
+    gap: 4px;
+    align-items: center;
+  }
+  html[data-platform='android'] .setting-item--legacy > .flex.text-foreground-500:last-child > .button {
+    margin-left: 0;
+    width: 1.75rem;
+    min-width: 1.75rem;
+    height: 1.75rem;
+  }
+  html[data-platform='android'] .tabs[data-size='sm'] .tabs__list {
+    gap: 0.25rem;
+  }
+  html[data-platform='android'] .tabs[data-size='sm'] .tabs__tab {
+    padding-inline: 0.5rem;
+  }
+  /* Keep RuleItem action buttons compact on narrow phones. */
+  html[data-platform='android'] .sparkle-page-content .card[aria-label='编辑规则'] .button--icon-only.button--sm {
+    width: 1.75rem;
+    min-width: 1.75rem;
+    height: 1.75rem;
+  }
+  /* Keep sticky toolbars (Override / Profiles / Rules / Logs) on a single row by shrinking input width. */
+  html[data-platform='android'] .sparkle-page-content .sticky:not(.overflow-x-auto) > .flex:has(> .input-group) {
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+  }
+  html[data-platform='android'] .sparkle-page-content .sticky:not(.overflow-x-auto) > .flex:has(> .input-group) > * {
+    margin-left: 0 !important;
+  }
+  html[data-platform='android'] .sparkle-page-content .sticky:not(.overflow-x-auto) > .flex:has(> .input-group) > .input-group {
+    width: auto;
+    min-width: 0;
+    flex: 1 1 0%;
+    gap: 4px;
+    padding-inline: 8px;
+  }
+  html[data-platform='android'] .sparkle-page-content .sticky:not(.overflow-x-auto) > .flex:has(> .input-group) > .input-group .input-group__input {
+    min-width: 0;
+    width: 0;
+    flex: 1 1 0%;
+  }
+  html[data-platform='android'] .sparkle-page-content .sticky:not(.overflow-x-auto) > .flex:has(> .input-group) > .input-group .input-group__suffix {
+    gap: 4px;
+  }
+  html[data-platform='android'] .sparkle-page-content .sticky:not(.overflow-x-auto) > .flex:has(> .input-group) > .input-group .checkbox__content {
+    gap: 4px;
+  }
+  html[data-platform='android'] .sparkle-page-content .sticky:not(.overflow-x-auto) > .flex:has(> .input-group) > :is(.button, .select) {
+    flex-shrink: 0;
+  }
+  html[data-platform='android'] .sparkle-page-content .sticky:not(.overflow-x-auto) > .flex:has(> .input-group) > .button.button--sm:not(.button--icon-only) {
+    min-width: 3rem;
+    padding-inline: 0.625rem;
+    white-space: nowrap;
+  }
+  /* Keep Connections header metrics & filter controls usable without crushing search input. */
+  html[data-platform='android'] .sparkle-page-header .header > .flex {
+    min-width: 0;
+    font-size: 12px;
+  }
+  html[data-platform='android'] .sparkle-page-content > .overflow-x-auto > .flex.p-2.gap-2 {
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+  }
+  html[data-platform='android'] .sparkle-page-content > .overflow-x-auto > .flex.p-2.gap-2 > .select {
+    width: 6.75rem;
+    min-width: 5.5rem;
+  }
+  html[data-platform='android'] .sparkle-page-content > .overflow-x-auto > .flex.p-2.gap-2 > :is(:has(input), .tooltip__trigger) {
+    order: 3;
+    min-width: 100%;
+    flex: 1 1 100%;
+  }
+  html[data-platform='android'] .sparkle-page-content .card .flex.gap-1:has(> .chip) {
+    flex-wrap: wrap;
+  }
+  html[data-platform='android'] .drawer__dialog {
+    max-width: calc(100vw - 16px);
+  }
+  html[data-platform='android'] .app-drag {
+    -webkit-app-region: no-drag;
+  }
+}
+
+/* Keep active switch thumb white on Android across all themes. */
+html[data-platform='android'] .switch:is([data-selected='true'], [aria-checked='true']) .switch__control .switch__thumb {
+  background: white;
+}
+
+/* Preserve loading spinners while disabling decorative animations in reduced-motion mode. */
+html[data-platform='android'][data-android-reduced-motion='true'] *:not(.animate-spin):not([data-slot='spinner']):not([data-slot='spinner'] *),
+html[data-platform='android'][data-android-reduced-motion='true'] *::before,
+html[data-platform='android'][data-android-reduced-motion='true'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-delay: 0ms !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-platform='android'] *:not(.animate-spin):not([data-slot='spinner']):not([data-slot='spinner'] *),
+  html[data-platform='android'] *::before,
+  html[data-platform='android'] *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

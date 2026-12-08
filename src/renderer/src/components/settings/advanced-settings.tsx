@@ -1,4 +1,4 @@
-import { Button, Tooltip, InputGroup, Select, Switch, Tabs, ListBox } from '@heroui/react'
+import { Button, InputGroup, Select, Switch, Tabs, ListBox } from '@heroui/react'
 
 import React, { useState, useEffect } from 'react'
 import SettingCard from '../base/base-setting-card'
@@ -12,7 +12,7 @@ import {
   stopNetworkDetection
 } from '@renderer/utils/ipc'
 import { platform } from '@renderer/utils/init'
-import { IoIosHelpCircle } from 'react-icons/io'
+import HelpTooltip from '../base/help-tooltip'
 import { BiCopy, BiHide, BiShow } from 'react-icons/bi'
 import EditableList from '../base/base-list-editor'
 import { notify } from '@renderer/utils/notification'
@@ -53,14 +53,7 @@ const AdvancedSettings: React.FC = () => {
         compatKey="legacy"
         title="GitHub API Token"
         actions={
-          <Tooltip delay={0}>
-            <Button aria-label="说明" isIconOnly size="sm" variant="ghost" data-color="default">
-              <IoIosHelpCircle className="text-lg" />
-            </Button>
-            <Tooltip.Content>
-              {'用于 GitHub 更新检查、下载和 Gist 同步；留空时使用匿名请求'}
-            </Tooltip.Content>
-          </Tooltip>
+          <HelpTooltip content="用于 GitHub 更新检查、下载和 Gist 同步；留空时使用匿名请求" />
         }
         divider
       >
@@ -94,17 +87,10 @@ const AdvancedSettings: React.FC = () => {
           </InputGroup.Suffix>
         </InputGroup>
       </SettingItem>
-      <SettingItem
+      <SettingItem desktopOnly
         compatKey="legacy"
         title="自动开启轻量模式"
-        actions={
-          <Tooltip delay={0}>
-            <Button isIconOnly size="sm" variant="ghost" data-color="default">
-              <IoIosHelpCircle className="text-lg" />
-            </Button>
-            <Tooltip.Content>{'关闭窗口指定时间后自动进入轻量模式'}</Tooltip.Content>
-          </Tooltip>
-        }
+        actions={<HelpTooltip content="关闭窗口指定时间后自动进入轻量模式" />}
         divider
       >
         <Switch
@@ -124,7 +110,7 @@ const AdvancedSettings: React.FC = () => {
       </SettingItem>
       {autoLightweight && (
         <>
-          <SettingItem compatKey="legacy" title="轻量模式行为" divider>
+          <SettingItem desktopOnly compatKey="legacy" title="轻量模式行为" divider>
             <Tabs
               selectedKey={autoLightweightMode}
               onSelectionChange={(v) => {
@@ -151,7 +137,7 @@ const AdvancedSettings: React.FC = () => {
               </Tabs.ListContainer>
             </Tabs>
           </SettingItem>
-          <SettingItem compatKey="legacy" title="自动开启轻量模式延时" divider>
+          <SettingItem desktopOnly compatKey="legacy" title="自动开启轻量模式延时" divider>
             <InputGroup className="w-25" fullWidth>
               <InputGroup.Input
                 type="number"
@@ -171,6 +157,7 @@ const AdvancedSettings: React.FC = () => {
         </>
       )}
       <SettingItem
+        desktopOnly
         compatKey="legacy"
         title="复制环境变量类型"
         actions={envType.map((type) => (
@@ -282,14 +269,7 @@ const AdvancedSettings: React.FC = () => {
         compatKey="legacy"
         title="断网时停止内核"
         actions={
-          <Tooltip delay={0}>
-            <Button isIconOnly size="sm" variant="ghost" data-color="default">
-              <IoIosHelpCircle className="text-lg" />
-            </Button>
-            <Tooltip.Content>
-              {'开启后，应用会在检测到网络断开时自动停止内核，并在网络恢复后自动重启内核'}
-            </Tooltip.Content>
-          </Tooltip>
+          <HelpTooltip content="开启后，应用会在检测到网络断开时自动停止内核，并在网络恢复后自动重启内核" />
         }
         divider
       >

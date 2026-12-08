@@ -164,7 +164,7 @@ const PortSetting: React.FC = () => {
           </div>
         </SettingItem>
         {platform !== 'win32' && (
-          <SettingItem compatKey="legacy" title="Redir 端口" divider>
+          <SettingItem desktopOnly compatKey="legacy" title="Redir 端口" divider>
             <div className="flex">
               {redirPortInput !== redirPort && (
                 <Button
@@ -196,7 +196,7 @@ const PortSetting: React.FC = () => {
           </SettingItem>
         )}
         {platform === 'linux' && (
-          <SettingItem compatKey="legacy" title="TProxy 端口" divider>
+          <SettingItem desktopOnly compatKey="legacy" title="TProxy 端口" divider>
             <div className="flex">
               {tproxyPortInput !== tproxyPort && (
                 <Button

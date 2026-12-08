@@ -15,6 +15,8 @@ import { getVersion } from './ipc'
 // }
 
 export const platform: NodeJS.Platform = window.api.platform
+export const isAndroid = platform === 'android'
+export const drawerCloseAnimationMs = isAndroid ? 180 : 700
 export const supportsGateway = platform === 'linux' || platform === 'darwin'
 export let version: string = ''
 

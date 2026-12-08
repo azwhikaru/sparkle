@@ -1,3 +1,4 @@
+import { drawerCloseAnimationMs } from '@renderer/utils/init'
 import { Drawer, Input, InputGroup, ListBox, Select, Switch } from '@heroui/react'
 import React, { useState, useEffect, useRef } from 'react'
 import SettingItem from '../base/base-setting-item'
@@ -16,7 +17,7 @@ interface Props {
   reopenSignal?: number
 }
 
-const DRAWER_CLOSE_ANIMATION_MS = 700
+
 
 const ProxySettingDrawer: React.FC<Props> = (props) => {
   const { onClose, reopenSignal } = props
@@ -80,7 +81,7 @@ const ProxySettingDrawer: React.FC<Props> = (props) => {
     closeTimer.current = setTimeout(() => {
       closeTimer.current = null
       onClose()
-    }, DRAWER_CLOSE_ANIMATION_MS)
+    }, drawerCloseAnimationMs)
   }
 
   return (

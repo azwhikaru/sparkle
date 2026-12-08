@@ -1,4 +1,4 @@
-import { Button, Tooltip, Input, Switch, Tabs } from '@heroui/react'
+import { Button, Input, Switch, Tabs } from '@heroui/react'
 
 import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-config'
 import SettingCard from '../base/base-setting-card'
@@ -6,7 +6,7 @@ import SettingItem from '../base/base-setting-item'
 import InterfaceSelect from '../base/interface-select'
 import { restartCore } from '@renderer/utils/ipc'
 import { useState } from 'react'
-import { IoIosHelpCircle } from 'react-icons/io'
+import HelpTooltip from '../base/help-tooltip'
 
 const AdvancedSetting: React.FC = () => {
   const { controledMihomoConfig, patchControledMihomoConfig } = useControledMihomoConfig()
@@ -98,14 +98,7 @@ const AdvancedSetting: React.FC = () => {
         compatKey="legacy"
         title="使用 RTT 延迟测试"
         actions={
-          <Tooltip delay={0}>
-            <Button isIconOnly size="sm" variant="ghost" data-color="default">
-              <IoIosHelpCircle className="text-lg" />
-            </Button>
-            <Tooltip.Content>
-              {'开启后会使用统一延迟测试来获取节点延迟，以消除不同节点握手时间的影响'}
-            </Tooltip.Content>
-          </Tooltip>
+          <HelpTooltip content="开启后会使用统一延迟测试来获取节点延迟，以消除不同节点握手时间的影响" />
         }
         divider
       >
@@ -128,14 +121,7 @@ const AdvancedSetting: React.FC = () => {
         compatKey="legacy"
         title="TCP 并发"
         actions={
-          <Tooltip delay={0}>
-            <Button isIconOnly size="sm" variant="ghost" data-color="default">
-              <IoIosHelpCircle className="text-lg" />
-            </Button>
-            <Tooltip.Content>
-              {'对 dns 解析出的多个 IP 地址进行 TCP 并发连接，使用握手时间最短的连接'}
-            </Tooltip.Content>
-          </Tooltip>
+          <HelpTooltip content="对 dns 解析出的多个 IP 地址进行 TCP 并发连接，使用握手时间最短的连接" />
         }
         divider
       >

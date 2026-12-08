@@ -12,6 +12,7 @@ import SiderConfig from '@renderer/components/settings/sider-config'
 import SubStoreConfig from '@renderer/components/settings/substore-config'
 import AppearanceConfig from '@renderer/components/settings/appearance-confis'
 import WebhookConfigPanel from '@renderer/components/settings/webhook-config'
+import { isAndroid } from '@renderer/utils/init'
 
 const Settings: React.FC = () => {
   return (
@@ -65,7 +66,7 @@ const Settings: React.FC = () => {
       <WebdavConfig />
       <WebhookConfigPanel />
       <AdvancedSettings />
-      <ShortcutConfig />
+      {!isAndroid && <ShortcutConfig />}
       <Actions />
     </BasePage>
   )

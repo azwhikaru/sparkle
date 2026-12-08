@@ -19,7 +19,7 @@ const Tun: React.FC = () => {
   const [loading, setLoading] = useState(false)
   const {
     device = platform === 'darwin' ? undefined : 'mihomo',
-    stack = 'mixed',
+    stack = platform === 'android' ? 'gvisor' : 'mixed',
     'auto-route': autoRoute = true,
     'auto-redirect': autoRedirect = false,
     'auto-detect-interface': autoDetectInterface = true,
@@ -32,7 +32,7 @@ const Tun: React.FC = () => {
   const [changed, setChanged] = useState(false)
   const [values, originSetValues] = useState({
     device,
-    stack,
+    stack: platform === 'android' ? 'gvisor' : stack,
     autoRoute,
     autoRedirect,
     autoDetectInterface,
@@ -42,12 +42,20 @@ const Tun: React.FC = () => {
     disableIcmpForwarding,
     mtu: Math.min(Math.max(mtu || 1500, 1), 65535)
   })
+  const [androidMtuInput, setAndroidMtuInput] = useState(
+    Math.min(Math.max(mtu || 1500, 1280), 9000).toString()
+  )
   const setValues = (v: typeof values): void => {
     originSetValues(v)
     setChanged(true)
   }
 
   const onSave = async (patch: Partial<MihomoConfig>): Promise<void> => {
+    if (platform === 'android' && patch.tun) {
+      const clampedMtu = Math.min(Math.max(parseInt(androidMtuInput) || 1500, 1280), 9000)
+      setAndroidMtuInput(clampedMtu.toString())
+      patch = { ...patch, tun: { ...patch.tun, mtu: clampedMtu } }
+    }
     await patchControledMihomoConfig(patch)
     await restartCore()
     setChanged(false)
@@ -56,7 +64,7 @@ const Tun: React.FC = () => {
   return (
     <>
       <BasePage
-        title="虚拟网卡设置"
+        title={platform === 'android' ? 'VPN 设置' : '虚拟网卡设置'}
         contentClassName="no-scrollbar"
         header={
           changed && (
@@ -89,7 +97,7 @@ const Tun: React.FC = () => {
       >
         <SettingCard className="tun-settings">
           {platform === 'win32' && (
-            <SettingItem compatKey="legacy" title="重设防火墙" divider>
+            <SettingItem desktopOnly compatKey="legacy" title="重设防火墙" divider>
               <Button
                 size="sm"
                 onPress={async () => {
@@ -114,7 +122,7 @@ const Tun: React.FC = () => {
             </SettingItem>
           )}
           {platform === 'darwin' && (
-            <SettingItem compatKey="legacy" title="自动设置系统 DNS" divider>
+            <SettingItem desktopOnly compatKey="legacy" title="自动设置系统 DNS" divider>
               <Tabs
                 selectedKey={autoSetDNSMode}
                 onSelectionChange={async (key: Key) => {
@@ -157,25 +165,29 @@ const Tun: React.FC = () => {
                     gVisor
                     <Tabs.Indicator />
                   </Tabs.Tab>
-                  <Tabs.Tab key="mixed" id="mixed">
-                    Mixed
-                    <Tabs.Indicator />
-                  </Tabs.Tab>
-                  <Tabs.Tab key="system" id="system">
-                    System
-                    <Tabs.Indicator />
-                  </Tabs.Tab>
-                  <Tabs.Tab key="mips" id="mips">
+                  {platform !== 'android' && (
+                    <Tabs.Tab key="mixed" id="mixed">
+                      Mixed
+                      <Tabs.Indicator />
+                    </Tabs.Tab>
+                  )}
+                  {platform !== 'android' && (
+                    <Tabs.Tab key="system" id="system">
+                      System
+                      <Tabs.Indicator />
+                    </Tabs.Tab>
+                  )}
+                  {platform !== 'android' && <Tabs.Tab key="mips" id="mips">
                     MIPS
                     <Tabs.Indicator />
-                  </Tabs.Tab>
+                  </Tabs.Tab>}
                 </Tabs.List>
               </Tabs.ListContainer>
             </Tabs>
           </SettingItem>
           {platform !== 'darwin' && (
             <>
-              <SettingItem compatKey="legacy" title="Tun 网卡名称" divider>
+              <SettingItem desktopOnly compatKey="legacy" title="Tun 网卡名称" divider>
                 <Input
                   value={values.device}
                   onChange={(event) => {
@@ -186,7 +198,7 @@ const Tun: React.FC = () => {
                   fullWidth
                 />
               </SettingItem>
-              <SettingItem compatKey="legacy" title="严格路由" divider>
+              <SettingItem desktopOnly compatKey="legacy" title="严格路由" divider>
                 <Switch
                   size="sm"
                   isSelected={values.strictRoute}
@@ -204,7 +216,7 @@ const Tun: React.FC = () => {
               </SettingItem>
             </>
           )}
-          <SettingItem compatKey="legacy" title="自动设置路由规则" divider>
+          <SettingItem desktopOnly compatKey="legacy" title="自动设置路由规则" divider>
             <Switch
               size="sm"
               isSelected={values.autoRoute}
@@ -221,7 +233,7 @@ const Tun: React.FC = () => {
             </Switch>
           </SettingItem>
           {platform === 'linux' && (
-            <SettingItem compatKey="legacy" title="自动设置TCP重定向" divider>
+            <SettingItem desktopOnly compatKey="legacy" title="自动设置TCP重定向" divider>
               <Switch
                 size="sm"
                 isSelected={values.autoRedirect}
@@ -238,7 +250,7 @@ const Tun: React.FC = () => {
               </Switch>
             </SettingItem>
           )}
-          <SettingItem compatKey="legacy" title="自动选择流量出口" divider>
+          <SettingItem desktopOnly compatKey="legacy" title="自动选择流量出口" divider>
             <Switch
               size="sm"
               isSelected={values.autoDetectInterface}
@@ -254,7 +266,7 @@ const Tun: React.FC = () => {
               </Switch.Content>
             </Switch>
           </SettingItem>
-          <SettingItem compatKey="legacy" title="ICMP 转发" divider>
+          <SettingItem desktopOnly compatKey="legacy" title="ICMP 转发" divider>
             <Switch
               size="sm"
               isSelected={!values.disableIcmpForwarding}
@@ -270,23 +282,45 @@ const Tun: React.FC = () => {
               </Switch.Content>
             </Switch>
           </SettingItem>
-          <SettingItem compatKey="legacy" title="MTU" divider>
-            <Input
-              type="number"
-              value={values.mtu.toString()}
-              min={1}
-              onChange={(event) => {
-                const v = event.target.value
-                setValues({
-                  ...values,
-                  mtu: Math.min(Math.max(parseInt(v) || 1500, 1), 65535)
-                })
-              }}
-              className="w-25"
-              fullWidth
-            />
+          <SettingItem compatKey="legacy" title="MTU" divider={platform !== 'android'}>
+            {platform === 'android' ? (
+              <Input
+                type="number"
+                value={androidMtuInput}
+                min={1280}
+                max={9000}
+                onChange={(event) => {
+                  const v = event.target.value
+                  setAndroidMtuInput(v)
+                  const parsed = parseInt(v)
+                  setValues({
+                    ...values,
+                    mtu: Number.isFinite(parsed) && parsed > 0 ? parsed : 1500
+                  })
+                }}
+                onBlur={() => {
+                  const clamped = Math.min(Math.max(parseInt(androidMtuInput) || 1500, 1280), 9000)
+                  setAndroidMtuInput(clamped.toString())
+                  originSetValues((prev) => ({ ...prev, mtu: clamped }))
+                }}
+                className="w-25"
+                fullWidth
+              />
+            ) : (
+              <Input
+                type="number"
+                value={values.mtu.toString()}
+                min={1}
+                onChange={(event) => {
+                  const v = event.target.value
+                  setValues({ ...values, mtu: Math.min(Math.max(parseInt(v) || 1500, 1), 65535) })
+                }}
+                className="w-25"
+                fullWidth
+              />
+            )}
           </SettingItem>
-          <SettingItem compatKey="legacy" title="DNS 劫持，使用逗号分割多个值" divider>
+          <SettingItem desktopOnly compatKey="legacy" title="DNS 劫持，使用逗号分割多个值" divider>
             <Input
               value={values.dnsHijack.join(',')}
               onChange={(event) => {
@@ -298,13 +332,13 @@ const Tun: React.FC = () => {
               fullWidth
             />
           </SettingItem>
-          <EditableList
+          {platform !== 'android' && <EditableList
             title="排除自定义网段"
             items={values.routeExcludeAddress}
             placeholder="例: 172.20.0.0/16"
             onChange={(list) => setValues({ ...values, routeExcludeAddress: list as string[] })}
             divider={false}
-          />
+          />}
         </SettingCard>
       </BasePage>
     </>

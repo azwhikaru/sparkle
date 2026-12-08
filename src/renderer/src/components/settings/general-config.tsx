@@ -1,4 +1,4 @@
-import { Button, Tooltip, Switch, Tabs } from '@heroui/react'
+import { Switch, Tabs } from '@heroui/react'
 
 import React, { useState } from 'react'
 import SettingCard from '../base/base-setting-card'
@@ -6,9 +6,10 @@ import SettingItem from '../base/base-setting-item'
 import useSWR from 'swr'
 import { checkAutoRun, disableAutoRun, enableAutoRun, relaunchApp } from '@renderer/utils/ipc'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
-import { IoIosHelpCircle } from 'react-icons/io'
+import HelpTooltip from '../base/help-tooltip'
 import ConfirmModal from '../base/base-confirm'
 import { notify } from '@renderer/utils/notification'
+import { isAndroid } from '@renderer/utils/init'
 
 const GeneralConfig: React.FC = () => {
   const { data: enable, mutate: mutateEnable } = useSWR('checkAutoRun', checkAutoRun)
@@ -17,7 +18,7 @@ const GeneralConfig: React.FC = () => {
     silentStart = false,
     autoCheckUpdate,
     updateChannel = 'stable',
-    notificationMode = 'system',
+    notificationMode = isAndroid ? 'toast' : 'system',
     disableGPU = false,
     disableAnimation = false
   } = appConfig || {}
@@ -79,7 +80,7 @@ const GeneralConfig: React.FC = () => {
             </Switch.Content>
           </Switch>
         </SettingItem>
-        <SettingItem compatKey="legacy" title="静默启动" divider>
+        <SettingItem desktopOnly compatKey="legacy" title="静默启动" divider>
           <Switch
             size="sm"
             isSelected={silentStart}
@@ -160,18 +161,13 @@ const GeneralConfig: React.FC = () => {
           </Tabs>
         </SettingItem>
 
-        <SettingItem
+        <SettingItem desktopOnly
           compatKey="legacy"
           title="禁用 GPU 加速"
           actions={
-            <Tooltip delay={0}>
-              <Button isIconOnly size="sm" variant="ghost" data-color="default">
-                <IoIosHelpCircle className="text-lg" />
-              </Button>
-              <Tooltip.Content>
-                {'开启后，应用将禁用 GPU 加速，可能会提高稳定性，但会降低性能'}
-              </Tooltip.Content>
-            </Tooltip>
+            <HelpTooltip
+              content="开启后，应用将禁用 GPU 加速，可能会提高稳定性，但会降低性能"
+            />
           }
           divider
         >
@@ -195,14 +191,9 @@ const GeneralConfig: React.FC = () => {
           compatKey="legacy"
           title="禁用动画"
           actions={
-            <Tooltip delay={0}>
-              <Button isIconOnly size="sm" variant="ghost" data-color="default">
-                <IoIosHelpCircle className="text-lg" />
-              </Button>
-              <Tooltip.Content>
-                {'开启后，应用将减轻绝大部分动画效果，可能会提高性能'}
-              </Tooltip.Content>
-            </Tooltip>
+            <HelpTooltip
+              content="开启后，应用将减轻绝大部分动画效果，可能会提高性能"
+            />
           }
         >
           <Switch

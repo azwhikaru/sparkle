@@ -2,6 +2,7 @@ import { Button, Spinner, Card } from '@heroui/react'
 import { Pressable } from 'react-aria'
 
 import { mihomoUnfixedProxy } from '@renderer/utils/ipc'
+import { platform } from '@renderer/utils/init'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FaMapPin } from 'react-icons/fa6'
 import ProxyDetailTooltip from './proxy-detail-tooltip'
@@ -58,6 +59,7 @@ const ProxyItem: React.FC<Props> = (props) => {
     y: number
   } | null>(null)
   const touchTriggeredRef = useRef(false)
+  const suppressNextPressRef = useRef(false)
   const lastTouchTime = useRef(0)
   const [showTooltip, setShowTooltip] = useState(false)
 
@@ -83,8 +85,10 @@ const ProxyItem: React.FC<Props> = (props) => {
     const touch = e.touches[0]
     touchStartPos.current = { x: touch.clientX, y: touch.clientY }
     touchTriggeredRef.current = false
+    if (platform === 'android') suppressNextPressRef.current = false
     touchTimerRef.current = setTimeout(() => {
       touchTriggeredRef.current = true
+      if (platform === 'android') suppressNextPressRef.current = true
       setShowTooltip(true)
     }, 600)
   }, [])
@@ -174,10 +178,16 @@ const ProxyItem: React.FC<Props> = (props) => {
       onTouchStart={showProxyDetailTooltip ? handleTouchStart : undefined}
       onTouchMove={showProxyDetailTooltip ? handleTouchMove : undefined}
       onTouchEnd={showProxyDetailTooltip ? handleTouchEnd : undefined}
+      onContextMenu={platform === 'android' ? (e) => e.preventDefault() : undefined}
     >
       <Pressable
         onPress={() => {
-          if (touchTriggeredRef.current) {
+          if (platform === 'android') {
+            if (suppressNextPressRef.current || touchTriggeredRef.current) {
+              suppressNextPressRef.current = false
+              return
+            }
+          } else if (touchTriggeredRef.current) {
             touchTriggeredRef.current = false
             return
           }

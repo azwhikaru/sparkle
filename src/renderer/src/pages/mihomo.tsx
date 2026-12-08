@@ -22,7 +22,8 @@ import {
   uninstallService,
   startService,
   initService,
-  restartService
+  restartService,
+  mihomoVersion
 } from '@renderer/utils/ipc'
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useHref, useLocation } from 'react-router-dom'
@@ -32,6 +33,7 @@ import AdvancedSetting from '@renderer/components/mihomo/advanced-settings'
 import LogSetting from '@renderer/components/mihomo/log-setting'
 import { notify } from '@renderer/utils/notification'
 import { systemCoreOnlyBuild } from '../../../shared/build-flags'
+import useSWR from 'swr'
 
 type SystemCorePathsResult = { paths: string[] } | { error: unknown }
 type CoreChange =
@@ -49,6 +51,7 @@ function discoverSystemCorePaths(): Promise<string[]> {
 }
 
 const Mihomo: React.FC = () => {
+  const { data: androidVersion } = useSWR(platform === 'android' ? 'mihomoVersion' : null, mihomoVersion)
   const routeHash = useHref(useLocation())
   const { appConfig, patchAppConfig } = useAppConfig()
   const {
@@ -240,7 +243,7 @@ const Mihomo: React.FC = () => {
 
   return (
     <BasePage title="内核设置" contentClassName="no-scrollbar">
-      {!systemCoreOnlyBuild && showPermissionModal && (
+      {platform !== 'android' && !systemCoreOnlyBuild && showPermissionModal && (
         <PermissionModal
           onChange={setShowPermissionModal}
           onRevoke={async () => {
@@ -260,7 +263,7 @@ const Mihomo: React.FC = () => {
           }}
         />
       )}
-      {showServiceModal && (
+      {platform !== 'android' && showServiceModal && (
         <ServiceModal
           onChange={setShowServiceModal}
           serviceRunMode={serviceRunMode}
@@ -293,7 +296,7 @@ const Mihomo: React.FC = () => {
       )}
       <SettingCard>
         {systemCoreOnlyBuild ? null : (
-          <SettingItem
+          <SettingItem desktopOnly
             compatKey="legacy"
             title="内核版本"
             actions={
@@ -355,7 +358,7 @@ const Mihomo: React.FC = () => {
           </SettingItem>
         )}
         {core === 'system' && (
-          <SettingItem compatKey="legacy" title="系统内核路径选择" divider>
+          <SettingItem desktopOnly compatKey="legacy" title="系统内核路径选择" divider>
             <Select
               aria-label="系统内核路径"
               isDisabled={isSavingCore || systemCorePaths.length === 0}
@@ -391,7 +394,7 @@ const Mihomo: React.FC = () => {
             )}
           </SettingItem>
         )}
-        <SettingItem compatKey="legacy" title="内核进程优先级" divider>
+        <SettingItem desktopOnly compatKey="legacy" title="内核进程优先级" divider>
           <Select
             aria-label="内核进程优先级"
             className={['w-37.5'].filter(Boolean).join(' ')}
@@ -448,7 +451,7 @@ const Mihomo: React.FC = () => {
             </Select.Popover>
           </Select>
         </SettingItem>
-        <SettingItem compatKey="legacy" title="运行模式" divider>
+        <SettingItem desktopOnly compatKey="legacy" title="运行模式" divider>
           <Tabs
             selectedKey={corePermissionMode}
             onSelectionChange={(key) => handlePermissionModeChange(key as string)}
@@ -471,7 +474,7 @@ const Mihomo: React.FC = () => {
           </Tabs>
         </SettingItem>
         {corePermissionMode !== 'service' && (
-          <SettingItem compatKey="legacy" title="启动检测方式" divider>
+          <SettingItem desktopOnly compatKey="legacy" title="启动检测方式" divider>
             <Tabs
               selectedKey={coreStartupMode}
               onSelectionChange={(key) =>
@@ -497,7 +500,7 @@ const Mihomo: React.FC = () => {
           </SettingItem>
         )}
         {!systemCoreOnlyBuild && (
-          <SettingItem compatKey="legacy" title="提权状态" divider>
+          <SettingItem desktopOnly compatKey="legacy" title="提权状态" divider>
             <Button
               size="sm"
               onPress={() => setShowPermissionModal(true)}
@@ -508,7 +511,7 @@ const Mihomo: React.FC = () => {
             </Button>
           </SettingItem>
         )}
-        <SettingItem compatKey="legacy" title="服务状态" divider>
+        <SettingItem desktopOnly compatKey="legacy" title="服务状态" divider>
           <Button
             size="sm"
             onPress={() => setShowServiceModal(true)}
@@ -518,6 +521,11 @@ const Mihomo: React.FC = () => {
             管理
           </Button>
         </SettingItem>
+        {platform === 'android' && (
+          <SettingItem compatKey="legacy" title="内置内核版本" divider>
+            <span>{androidVersion?.version ?? '加载中'}</span>
+          </SettingItem>
+        )}
         <SettingItem compatKey="legacy" title="IPv6">
           <Switch
             size="sm"

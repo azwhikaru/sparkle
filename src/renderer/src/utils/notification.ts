@@ -1,5 +1,6 @@
 import { toast, type ButtonProps } from '@heroui/react'
 import { getAppConfig } from './ipc'
+import { isAndroid } from './init'
 
 type AppNotificationVariant = 'default' | 'accent' | 'success' | 'warning' | 'danger'
 
@@ -83,6 +84,7 @@ export function showToastNotification(payload: AppNotificationPayload): void {
 }
 
 export function dismissToastNotification(id: string): void {
+  if (isAndroid) void window.electron.ipcRenderer.invoke('dismissNativeNotification', id).catch(() => {})
   const key = toastKeys.get(id)
   if (!key) return
 
@@ -100,13 +102,24 @@ async function showNotification(
   }
 
   try {
-    const { notificationMode = 'system' } = await getAppConfig()
+    const { notificationMode = isAndroid ? 'toast' : 'system' } = await getAppConfig()
     if (notificationMode === 'toast') {
       showToastNotification(payload)
       return
     }
   } catch {
     // fall back to the current system notification behavior
+  }
+
+  if (isAndroid) {
+    try {
+      const shown = await window.electron.ipcRenderer.invoke('showNativeNotification', {
+        id: payload.id, title: payload.title, body: payload.body,
+        url: payload.url, persistent: payload.persistent, variant: payload.variant
+      })
+      if (!shown) showToastNotification(payload)
+    } catch { showToastNotification(payload) }
+    return
   }
 
   const notification = new window.Notification(payload.title, {

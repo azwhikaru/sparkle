@@ -4,6 +4,7 @@ import { calcTraffic } from './utils/calc'
 import { showContextMenu, triggerMainWindow } from './utils/ipc'
 import { useAppConfig } from './hooks/use-app-config'
 import { useControledMihomoConfig } from './hooks/use-controled-mihomo-config'
+import { platform } from './utils/init'
 
 const FloatingApp: React.FC = () => {
   const { appConfig } = useAppConfig()
@@ -29,7 +30,7 @@ const FloatingApp: React.FC = () => {
   const [rotation, setRotation] = useState(0)
 
   useEffect(() => {
-    if (!spinFloatingIcon) return
+    if (!spinFloatingIcon || (platform === 'android' && spinSpeed === 0)) return
 
     let animationFrameId: number
     const animate = (): void => {

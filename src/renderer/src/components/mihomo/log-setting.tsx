@@ -1,7 +1,7 @@
-import { Button, Tooltip, InputGroup, Select, Switch, ListBox } from '@heroui/react'
+import { Button, InputGroup, Select, Switch, ListBox } from '@heroui/react'
 
 import { useEffect, useState } from 'react'
-import { IoIosHelpCircle } from 'react-icons/io'
+import HelpTooltip from '../base/help-tooltip'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-config'
 import { restartCore } from '@renderer/utils/ipc'
@@ -46,14 +46,7 @@ const LogSetting: React.FC = () => {
         compatKey="legacy"
         title="保存日志"
         actions={
-          <Tooltip delay={0}>
-            <Button isIconOnly size="sm" variant="ghost" data-color="default">
-              <IoIosHelpCircle className="text-lg" />
-            </Button>
-            <Tooltip.Content>
-              {'关闭后将停止写入本地日志文件，实时日志页面仍可继续查看当前会话日志'}
-            </Tooltip.Content>
-          </Tooltip>
+          <HelpTooltip content="关闭后将停止写入本地日志文件，实时日志页面仍可继续查看当前会话日志" />
         }
         divider
       >
@@ -106,14 +99,7 @@ const LogSetting: React.FC = () => {
         compatKey="legacy"
         title="单文件日志上限"
         actions={
-          <Tooltip delay={0}>
-            <Button isIconOnly size="sm" variant="ghost" data-color="default">
-              <IoIosHelpCircle className="text-lg" />
-            </Button>
-            <Tooltip.Content>
-              {'仅影响本地日志文件，超过大小上限后会自动删除最早的日志行'}
-            </Tooltip.Content>
-          </Tooltip>
+          <HelpTooltip content="仅影响本地日志文件，超过大小上限后会自动删除最早的日志行" />
         }
         divider
       >
@@ -150,14 +136,7 @@ const LogSetting: React.FC = () => {
         compatKey="legacy"
         title="实时日志缓存数"
         actions={
-          <Tooltip delay={0}>
-            <Button isIconOnly size="sm" variant="ghost" data-color="default">
-              <IoIosHelpCircle className="text-lg" />
-            </Button>
-            <Tooltip.Content>
-              {'仅影响应用内实时日志页面保留的条数，不影响本地日志文件'}
-            </Tooltip.Content>
-          </Tooltip>
+          <HelpTooltip content="仅影响应用内实时日志页面保留的条数，不影响本地日志文件" />
         }
         divider
       >

@@ -5,6 +5,7 @@ import { platform } from '@renderer/utils/init'
 import { isAlwaysOnTop, setAlwaysOnTop } from '@renderer/utils/ipc'
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { RiPushpin2Fill, RiPushpin2Line } from 'react-icons/ri'
+import { IoArrowBack } from 'react-icons/io5'
 interface Props {
   title?: React.ReactNode
   header?: React.ReactNode
@@ -59,43 +60,61 @@ const BasePage = forwardRef<HTMLDivElement, Props>((props, ref) => {
   })
 
   return (
-    <div ref={contentRef} className="w-full h-full">
+    <div ref={contentRef} className={`${platform === 'android' ? 'sparkle-page ' : ''}w-full h-full`}>
       <div
-        className={`sticky top-0 h-12.25 w-full ${disableAnimation ? 'bg-background/95 backdrop-blur-sm' : 'bg-transparent backdrop-blur'}`}
+        className={`${platform === 'android' ? 'sparkle-page-header ' : ''}sticky top-0 h-12.25 w-full ${disableAnimation ? 'bg-background/95 backdrop-blur-sm' : 'bg-transparent backdrop-blur'}`}
       >
         <div className="app-drag p-2 flex justify-between h-12 items-center">
-          <div className="title min-w-0 truncate h-full text-lg leading-8">{props.title}</div>
+          {platform === 'android' ? (
+            <div className="title min-w-0 truncate h-full text-lg leading-8 flex items-center gap-2">
+              <Button
+                size="sm"
+                isIconOnly
+                variant="ghost"
+                className="mobile-page-back app-nodrag"
+                aria-label="返回"
+                onPress={() => window.dispatchEvent(new Event('sparkle-navigate-home'))}
+              >
+                <IoArrowBack className="text-lg" />
+              </Button>
+              <span className="truncate">{props.title}</span>
+            </div>
+          ) : (
+            <div className="title min-w-0 truncate h-full text-lg leading-8">{props.title}</div>
+          )}
           <div
             style={{ marginRight: overlayWidth }}
             className="header flex shrink-0 gap-1 h-full items-center"
           >
             {props.header}
-            <Button
-              data-react-aria-top-layer="true"
-              style={{ zIndex: 60 }}
-              size="sm"
-              isIconOnly
-              onPress={async () => {
-                await setAlwaysOnTop(!onTop)
-                await updateAlwaysOnTop()
-              }}
-              variant="ghost"
-              data-color={onTop ? 'primary' : 'default'}
-              className="app-nodrag relative"
-            >
-              {onTop ? (
-                <RiPushpin2Fill className="text-lg" />
-              ) : (
-                <RiPushpin2Line className="text-lg" />
-              )}
-            </Button>
+            {platform !== 'android' && (
+              <Button
+                data-react-aria-top-layer="true"
+                style={{ zIndex: 60 }}
+                size="sm"
+                isIconOnly
+                onPress={async () => {
+                  await setAlwaysOnTop(!onTop)
+                  await updateAlwaysOnTop()
+                }}
+                variant="ghost"
+                data-color={onTop ? 'primary' : 'default'}
+                className="app-nodrag relative"
+              >
+                {onTop ? (
+                  <RiPushpin2Fill className="text-lg" />
+                ) : (
+                  <RiPushpin2Line className="text-lg" />
+                )}
+              </Button>
+            )}
           </div>
         </div>
 
         <Separator />
       </div>
       <div
-        className={`content h-[calc(100vh-49px)] overflow-y-auto custom-scrollbar ${props.contentClassName ?? ''}`}
+        className={`${platform === 'android' ? 'sparkle-page-content ' : ''}content h-[calc(100vh-49px)] overflow-y-auto custom-scrollbar ${props.contentClassName ?? ''}`}
       >
         {props.children}
       </div>

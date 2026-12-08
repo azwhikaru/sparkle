@@ -16,7 +16,7 @@ import DNSCard from './dns-card'
 import LogCard from './log-card'
 import MihomoCoreCard from './mihomo-core-card'
 import GatewayCard from './gateway-card'
-import { supportsGateway } from '@renderer/utils/init'
+import { platform, supportsGateway } from '@renderer/utils/init'
 import OverrideCard from './override-card'
 import ProfileCard from './profile-card'
 import PreProxyCard from './pre-proxy-card'
@@ -116,7 +116,9 @@ export default function SiderCards({
 }: Props): React.JSX.Element {
   const { appConfig, patchAppConfig } = useAppConfig()
   const siderOrder = useMemo(() => {
-    const saved = appConfig?.siderOrder ?? defaultSiderOrder
+    const saved = (appConfig?.siderOrder ?? defaultSiderOrder).filter(
+      (key) => platform !== 'android' || key !== 'sysproxy'
+    )
     return supportsGateway && !saved.includes('gateway')
       ? [...saved, 'gateway']
       : saved.filter((key) => key !== 'gateway' || supportsGateway)

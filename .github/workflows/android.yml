@@ -1,0 +1,193 @@
+name: Build Android
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        description: 'Build channel'
+        required: true
+        type: string
+      version:
+        description: 'Stable version without the v prefix'
+        required: false
+        type: string
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 'Build channel'
+        required: true
+        default: rolling
+        type: choice
+        options:
+          - rolling
+          - stable
+      version:
+        description: 'Stable version without the v prefix (optional)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-android:
+    name: Build android-arm64-v8a
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 25
+
+      - name: Setup pnpm
+        run: npm install -g pnpm
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '^1.26.0'
+          cache: false
+
+      - name: Ensure Android SDK and NDK
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -z "$SDK_ROOT" ]]; then
+            echo "ANDROID_HOME is not set"
+            exit 1
+          fi
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$SDKMANAGER" ]]; then
+            SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)
+          fi
+          if [[ -n "$SDKMANAGER" && -x "$SDKMANAGER" ]]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null || true
+            if [[ ! -d "$SDK_ROOT/platforms/android-35" ]]; then
+              "$SDKMANAGER" "platforms;android-35"
+            fi
+            if [[ ! -d "$SDK_ROOT/build-tools/35.0.0" ]]; then
+              "$SDKMANAGER" "build-tools;35.0.0"
+            fi
+            if [[ -z "${ANDROID_NDK_HOME:-}" ]] && ! compgen -G "$SDK_ROOT/ndk/*" >/dev/null; then
+              "$SDKMANAGER" "ndk;27.2.12479018"
+            fi
+          fi
+
+      - name: Determine and Update Version
+        env:
+          BUILD_CHANNEL: ${{ inputs.channel || 'rolling' }}
+          INPUT_VERSION: ${{ inputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
+        shell: bash
+        run: |
+          GIT_COMMIT_HASH=$(git rev-parse --short HEAD)
+          VERSION=$(jq -r '.version' package.json)
+
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid package version: $VERSION"
+            exit 1
+          fi
+
+          case "$BUILD_CHANNEL" in
+            stable)
+              if [[ -n "$INPUT_VERSION" ]]; then
+                RAW_VERSION="${INPUT_VERSION#v}"
+              elif [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+                RAW_VERSION="$VERSION"
+              else
+                echo "Missing stable version input"
+                exit 1
+              fi
+              if [[ ! "$RAW_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                echo "Invalid stable version: $RAW_VERSION"
+                exit 1
+              fi
+              RELEASE_VERSION="$RAW_VERSION"
+              ;;
+            rolling)
+              IFS=. read -r MAJOR MINOR PATCH <<< "$VERSION"
+              RELEASE_VERSION="${MAJOR}.${MINOR}.$((PATCH + 1))-rolling-${GIT_COMMIT_HASH}"
+              ;;
+            *)
+              echo "Invalid build channel: $BUILD_CHANNEL"
+              exit 1
+              ;;
+          esac
+
+          jq --arg version "$RELEASE_VERSION" '.version = $version' package.json > tmp.json && mv tmp.json package.json
+          echo "RELEASE_VERSION=$RELEASE_VERSION" >> "$GITHUB_ENV"
+          echo "SPARKLE_ANDROID_VERSION_NAME=$RELEASE_VERSION" >> "$GITHUB_ENV"
+
+      - name: Install Dependencies and Prepare
+        shell: bash
+        run: |
+          SKIP_PREPARE=1 pnpm install
+          SPARKLE_SYSTEM_CORE=1 pnpm prepare --x64
+
+      - name: Configure Optional Android Signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$ANDROID_KEYSTORE_PASSWORD" && -n "$ANDROID_KEY_ALIAS" && -n "$ANDROID_KEY_PASSWORD" ]]; then
+            KEYSTORE_FILE="$RUNNER_TEMP/sparkle-release.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build Android APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          chmod +x android/gradlew
+          pnpm build:android:web
+          pnpm build:android:native
+          node scripts/build-android.mjs assembleRelease
+
+      - name: Stage APK Artifact
+        shell: bash
+        run: |
+          mkdir -p artifact/dist
+          SIGNED_APK="android/app/build/outputs/apk/release/app-release.apk"
+          UNSIGNED_APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [[ -f "$SIGNED_APK" ]]; then
+            cp "$SIGNED_APK" "artifact/dist/sparkle-android-${RELEASE_VERSION}-arm64-v8a.apk"
+          elif [[ -f "$UNSIGNED_APK" ]]; then
+            cp "$UNSIGNED_APK" "artifact/dist/sparkle-android-${RELEASE_VERSION}-arm64-v8a-unsigned.apk"
+          else
+            echo "No release APK found"
+            exit 1
+          fi
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-arm64-v8a
+          path: artifact

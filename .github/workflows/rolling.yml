@@ -46,8 +46,15 @@ jobs:
       channel: rolling
       release_tag: ${{ needs.prepare.outputs.tag }}
 
+  build-android:
+    needs: [prepare]
+    uses: ./.github/workflows/android.yml
+    with:
+      channel: rolling
+    secrets: inherit
+
   publish:
-    needs: [prepare, build]
+    needs: [prepare, build, build-android]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
